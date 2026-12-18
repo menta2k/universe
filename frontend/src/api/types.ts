@@ -35,6 +35,12 @@ export interface Machine {
   readonly created_at: string
   readonly updated_at: string
   readonly active_session_id: string | null
+  /** Flatcar lifecycle (003): stable /dev/disk/by-id/… path of the data disk; '' = none. */
+  readonly data_disk: string
+  /** Maintenance-window start override ("Thu 04:00" | "04:00"); '' = the profile's. */
+  readonly window_start_override: string
+  /** One-shot: wipe the data disk on the next install. Cleared when a session consumes it. */
+  readonly wipe_data_next_install: boolean
 }
 
 /** Friendly "production network" for the 2-NIC netboot pattern. */
@@ -57,6 +63,18 @@ export type FlatcarChannel = 'stable' | 'beta' | 'alpha'
 
 /** Ubuntu codename or Flatcar channel, depending on the OS family. */
 export type ProfileRelease = UbuntuRelease | FlatcarChannel
+
+/**
+ * Where installed Flatcar hosts get OS updates (003). '' is the default: the
+ * internal update server when netbootd has one configured, else disabled.
+ */
+export type UpdateSource = '' | 'internal' | 'public' | 'disabled'
+
+/** locksmithd reboot strategy after an update is staged. */
+export type RebootStrategy = 'reboot' | 'off'
+
+/** Data-disk filesystem type. */
+export type DataFS = 'ext4' | 'xfs'
 
 export type StorageMode = 'lvm' | 'direct' | 'custom'
 
@@ -82,6 +100,20 @@ export interface Profile {
   readonly firewall_allow: readonly string[]
   /** Flatcar: Butane snippet merged into the target config. */
   readonly butane_extra: string
+  /** Flatcar lifecycle (003); defaults on Ubuntu profiles. */
+  readonly update_source: UpdateSource
+  /** Nebraska group; '' = the profile's channel. */
+  readonly update_group: string
+  readonly reboot_strategy: RebootStrategy
+  /** Maintenance-window start ("Thu 04:00" | "04:00"); '' = no window. */
+  readonly window_start: string
+  /** Go duration (30m–168h); set iff window_start is. */
+  readonly window_length: string
+  readonly data_disk_enabled: boolean
+  readonly data_fs: DataFS
+  /** Pinned Compose version (x.y.z); '' = no Compose. */
+  readonly compose_version: string
+  readonly compose_stacks: readonly string[]
   readonly keyboard_layout: string
   readonly keyboard_variant: string
   readonly locale: string
@@ -139,7 +171,16 @@ export interface DhcpLease {
 }
 
 export type ArtifactKind =
-  'kernel' | 'initrd' | 'ipxe_bin' | 'other' | 'flatcar_image' | 'signature'
+  | 'kernel'
+  | 'initrd'
+  | 'ipxe_bin'
+  | 'other'
+  | 'flatcar_image'
+  | 'signature'
+  /** Flatcar update payload (flatcar_production_update.gz), hash-pinned (003). */
+  | 'flatcar_update'
+  /** docker-compose sysext image, hash-pinned (003). */
+  | 'compose_sysext'
 
 export interface BootArtifact {
   readonly id: string
@@ -173,6 +214,8 @@ export interface ProvisioningSession {
   readonly started_at: string
   readonly ended_at: string | null
   readonly failure_phase: string | null
+  /** 003: this session wiped the machine's data disk (the one-shot wipe flag). */
+  readonly data_wipe_requested: boolean
 }
 
 export type EventPhase =

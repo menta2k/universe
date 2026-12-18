@@ -109,6 +109,15 @@ watch(error, (message) => {
       </template>
       <template #[`item.state`]="{ item }">
         <SessionStateChip :state="item.state" />
+        <v-icon
+          v-if="item.data_wipe_requested"
+          aria-label="Data disk wiped"
+          class="ml-1"
+          color="warning"
+          icon="mdi-harddisk-remove"
+          size="small"
+          title="Data disk wiped"
+        />
       </template>
       <template #[`item.started_at`]="{ item }">
         {{ formatTime(item.started_at) }}

@@ -10,13 +10,14 @@ import type { ArtifactFormValues } from '../../src/components/ArtifactUploadDial
 /** Shape exposed by the component via defineExpose for tests. */
 interface DialogVm {
   form: {
-    os_family: 'ubuntu' | 'flatcar'
+    os_family: 'ubuntu' | 'flatcar' | 'compose'
     kind: string
     ubuntu_release: string
     release: string
     version: string
     file: File | null
     signature: File | null
+    sha256: string
   }
   localErrors: Readonly<Record<string, string>>
   submit: () => void
@@ -48,6 +49,8 @@ function sampleFile(): File {
 
 describe('components/ArtifactUploadDialog', () => {
   beforeEach(() => {
+    // Dialogs teleport to <body>; drop any left behind by earlier tests.
+    document.body.innerHTML = ''
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     vi.stubGlobal('visualViewport', new EventTarget())
   })
@@ -125,7 +128,12 @@ describe('components/ArtifactUploadDialog', () => {
 
     vm.form.os_family = 'flatcar'
     await wrapper.vm.$nextTick()
-    expect(vm.kindOptions.map((o) => o.value)).toEqual(['kernel', 'initrd', 'flatcar_image'])
+    expect(vm.kindOptions.map((o) => o.value)).toEqual([
+      'kernel',
+      'initrd',
+      'flatcar_image',
+      'flatcar_update',
+    ])
   })
 
   it('requires a signature, channel and well-formed version for Flatcar files', async () => {
@@ -190,5 +198,92 @@ describe('components/ArtifactUploadDialog', () => {
     expect(values.os_family).toBe('ubuntu')
     expect(values.signature).toBeUndefined()
     expect(values.release).toBeUndefined()
+  })
+
+  it('switches to the Compose sysext kind for Compose uploads', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm & {
+      kindOptions: readonly { value: string }[]
+    }
+    vm.form.os_family = 'compose'
+    await wrapper.vm.$nextTick()
+    expect(vm.kindOptions.map((o) => o.value)).toEqual(['compose_sysext'])
+    expect(vm.form.kind).toBe('compose_sysext')
+    expect(document.querySelector('[data-testid="field-sha256"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="field-signature"]')).toBeNull()
+  })
+
+  it('requires a Compose version and a 64-hex sha256 for Compose images', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+    vm.form.os_family = 'compose'
+    await wrapper.vm.$nextTick()
+    vm.form.version = 'v5'
+    vm.form.sha256 = 'abc'
+    vm.form.file = sampleFile()
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.version).toMatch(/x\.y\.z/)
+    expect(vm.localErrors.sha256).toMatch(/64 hex/)
+    expect(vm.localErrors.signature).toBeUndefined()
+  })
+
+  it('emits a Compose upload with the version and a lowercased sha256', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+    const file = sampleFile()
+    vm.form.os_family = 'compose'
+    await wrapper.vm.$nextTick()
+    vm.form.version = ' 5.8.1 '
+    vm.form.sha256 = 'AB'.repeat(32)
+    vm.form.file = file
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    const values = wrapper.emitted('save')?.[0]?.[0] as ArtifactFormValues
+    expect(values).toEqual({
+      os_family: '',
+      kind: 'compose_sysext',
+      ubuntu_release: '',
+      version: '5.8.1',
+      sha256: 'ab'.repeat(32),
+      file,
+    })
+  })
+
+  it('emits a Flatcar update payload with a sha256 instead of a signature', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+    vm.form.os_family = 'flatcar'
+    await wrapper.vm.$nextTick()
+    vm.form.kind = 'flatcar_update'
+    vm.form.release = 'beta'
+    vm.form.version = '4116.1.0'
+    vm.form.sha256 = 'f'.repeat(64)
+    vm.form.file = sampleFile()
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    const values = wrapper.emitted('save')?.[0]?.[0] as ArtifactFormValues
+    expect(values).toMatchObject({
+      os_family: 'flatcar',
+      kind: 'flatcar_update',
+      release: 'beta',
+      version: '4116.1.0',
+      sha256: 'f'.repeat(64),
+    })
+    expect(values.signature).toBeUndefined()
+  })
+
+  it('shows a server sha256 error inline', async () => {
+    const wrapper = mountDialog({ serverErrors: { sha256: 'hash mismatch' } })
+    const vm = wrapper.vm as unknown as DialogVm
+    vm.form.os_family = 'compose'
+    await wrapper.vm.$nextTick()
+    expect(
+      document.querySelector('[data-testid="field-sha256"]')?.closest('.v-input')?.textContent,
+    ).toContain('hash mismatch')
   })
 })

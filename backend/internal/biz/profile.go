@@ -35,10 +35,20 @@ type Profile struct {
 	// Ubuntu-only code keeps working unchanged.
 	UbuntuRelease UbuntuRelease
 	// Flatcar-only fields (empty for Ubuntu).
-	FlatcarVersion     string   // pinned version, empty = newest stored in channel
-	InstallDisk        string   // target disk, default /dev/sda
-	FirewallAllow      []string // extra inbound ports, e.g. tcp/6443
-	ButaneExtra        string   // optional operator Butane merged into the target config
+	FlatcarVersion string   // pinned version, empty = newest stored in channel
+	InstallDisk    string   // target disk, default /dev/sda
+	FirewallAllow  []string // extra inbound ports, e.g. tcp/6443
+	ButaneExtra    string   // optional operator Butane merged into the target config
+	// Flatcar lifecycle fields (003-flatcar-lifecycle; zero for Ubuntu).
+	UpdateSource       UpdateSource   // "" = default (ResolveUpdateSource)
+	UpdateGroup        string         // "" = the profile's channel
+	RebootStrategy     RebootStrategy // reboot | off
+	WindowStart        string         // locksmith window start, "" = no window
+	WindowLength       string         // Go duration, set iff WindowStart is
+	DataDiskEnabled    bool
+	DataFS             DataFS   // ext4 | xfs
+	ComposeVersion     string   // "" = no Compose
+	ComposeStacks      []string // stacks started at boot from /var/lib/apps/<name>
 	KeyboardLayout     string   // e.g. "us", "gb", "de"
 	KeyboardVariant    string   // optional, e.g. "dvorak"
 	Locale             string   // e.g. "en_US.UTF-8"
@@ -106,6 +116,10 @@ type ProfileUsecase struct {
 	hasher    PasswordHasher
 	butane    ButaneValidator
 	log       *slog.Logger
+	// internalUpdates reports a configured internal update server (003).
+	internalUpdates bool
+	// compose lists the mirrored, pinned Compose versions (003).
+	compose ComposeCatalog
 }
 
 func NewProfileUsecase(repo ProfileRepo, validator AutoinstallValidator, hasher PasswordHasher, log *slog.Logger) *ProfileUsecase {
@@ -145,13 +159,23 @@ type ProfileInput struct {
 	Name string
 	// OSFamily defaults to Ubuntu when empty; Release falls back to
 	// UbuntuRelease for back-compat clients.
-	OSFamily           OSFamily
-	Release            string
-	UbuntuRelease      UbuntuRelease
-	FlatcarVersion     string
-	InstallDisk        string
-	FirewallAllow      []string
-	ButaneExtra        string
+	OSFamily       OSFamily
+	Release        string
+	UbuntuRelease  UbuntuRelease
+	FlatcarVersion string
+	InstallDisk    string
+	FirewallAllow  []string
+	ButaneExtra    string
+	// Flatcar lifecycle fields (003-flatcar-lifecycle; zero for Ubuntu).
+	UpdateSource       UpdateSource   // "" = default (ResolveUpdateSource)
+	UpdateGroup        string         // "" = the profile's channel
+	RebootStrategy     RebootStrategy // reboot | off
+	WindowStart        string         // locksmith window start, "" = no window
+	WindowLength       string         // Go duration, set iff WindowStart is
+	DataDiskEnabled    bool
+	DataFS             DataFS   // ext4 | xfs
+	ComposeVersion     string   // "" = no Compose
+	ComposeStacks      []string // stacks started at boot from /var/lib/apps/<name>
 	KeyboardLayout     string
 	KeyboardVariant    string
 	Locale             string
@@ -283,6 +307,7 @@ func (in *ProfileInput) validateUbuntu(fields map[string]string) {
 	setIf(fields, in.ButaneExtra != "", "butane_extra", notUbuntu)
 	setIf(fields, in.FlatcarVersion != "", "flatcar_version", notUbuntu)
 	setIf(fields, len(in.FirewallAllow) > 0, "firewall_allow", notUbuntu)
+	in.rejectLifecycle(fields)
 }
 
 // validateFlatcar rejects Ubuntu-only fields and checks the Flatcar ones.
@@ -318,6 +343,7 @@ func (in *ProfileInput) validateFlatcar(fields map[string]string) {
 	setIf(fields, in.KeyboardVariant != "", "keyboard_variant", notFlatcar)
 	setIf(fields, in.Locale != "" && in.Locale != defaultLocale, "locale", notFlatcar)
 	setIf(fields, in.Timezone != "", "timezone", notFlatcar)
+	in.validateLifecycle(fields)
 	// The accepted UI defaults are not stored on a Flatcar profile.
 	in.KeyboardLayout, in.Locale = "", ""
 }
@@ -341,6 +367,10 @@ func (in *ProfileInput) toProfile() *Profile {
 		SSHAuthorizedKeys: in.SSHAuthorizedKeys, UserDataTemplate: in.UserDataTemplate,
 		LateCommands: in.LateCommands, KernelCmdlineExtra: in.KernelCmdlineExtra,
 		InstallUsername: in.InstallUsername,
+		UpdateSource:    in.UpdateSource, UpdateGroup: in.UpdateGroup,
+		RebootStrategy: in.RebootStrategy, WindowStart: in.WindowStart, WindowLength: in.WindowLength,
+		DataDiskEnabled: in.DataDiskEnabled, DataFS: in.DataFS,
+		ComposeVersion: in.ComposeVersion, ComposeStacks: in.ComposeStacks,
 	}
 }
 
@@ -355,7 +385,7 @@ func (u *ProfileUsecase) hashPassword(plaintext string) (string, error) {
 
 // Create validates and persists a new profile.
 func (u *ProfileUsecase) Create(ctx context.Context, in ProfileInput) (*Profile, error) {
-	if err := in.validate(); err != nil {
+	if err := u.checkLifecycle(ctx, &in, in.validate()); err != nil {
 		return nil, err
 	}
 	p := in.toProfile()
@@ -405,7 +435,7 @@ func (u *ProfileUsecase) Update(ctx context.Context, id string, in ProfileInput)
 		}
 	}
 	in.hasKeptPassword = passwordHash != ""
-	if err := in.validate(); err != nil {
+	if err := u.checkLifecycle(ctx, &in, in.validate()); err != nil {
 		return nil, err
 	}
 	p := in.toProfile()
@@ -468,6 +498,7 @@ func switchFamily(p *Profile, family OSFamily) error {
 		p.FlatcarVersion, p.InstallDisk, p.FirewallAllow, p.ButaneExtra = "", "", nil, ""
 		p.StorageLayout = StorageLayout{Mode: "lvm"}
 		p.KeyboardLayout, p.Locale = defaultKeyboardLayout, defaultLocale
+		resetLifecycle(p)
 	default:
 		return &ValidationError{Fields: map[string]string{"os_family": "must be ubuntu or flatcar"}}
 	}

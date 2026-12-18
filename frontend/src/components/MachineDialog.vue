@@ -1,57 +1,33 @@
 <script setup lang="ts">
 /**
- * Register / edit machine dialog. Validates locally (MAC, hostname, IPv4)
- * and renders server-side 422 field errors inline. The parent owns the API
- * call and passes failures back via `serverErrors`.
+ * Register / edit machine dialog. Validates locally (MAC, hostname, IPv4,
+ * and the Flatcar data disk / window override; see utils/machineForm) and
+ * renders server-side 422 field errors inline. Arming the one-shot data-disk
+ * wipe asks for confirmation before anything is emitted. The parent owns the
+ * API call and passes failures back via `serverErrors`.
  */
 import { computed, ref, watch } from 'vue'
 
 import { listProfiles } from '../api/profiles'
-import type { Firmware, InstallNetwork, Profile } from '../api/types'
+import type { Profile } from '../api/types'
+import { isWipeArming } from '../utils/lifecycle'
 import {
-  type NicForm,
-  CIDR_RE,
-  IPV4_RE,
-  defaultNic,
-  emptyNic,
-  parseNetworkConfig,
-  serializeNics,
-  validateNics,
-} from '../utils/netplan'
+  FIRMWARE_OPTIONS,
+  NETWORK_MODE_OPTIONS,
+  buildMachineValues,
+  emptyMachineForm,
+  machineFormFromInitial,
+  validateMachineForm,
+  type MachineFormState,
+  type MachineFormValues,
+} from '../utils/machineForm'
+import { type NicForm, emptyNic } from '../utils/netplan'
+import ConfirmDialog from './ConfirmDialog.vue'
+import MachineLifecycleFields from './MachineLifecycleFields.vue'
+
+export type { MachineFormValues } from '../utils/machineForm'
 
 export type MachineDialogMode = 'create' | 'edit' | 'register-unknown'
-
-export interface MachineFormValues {
-  readonly mac: string
-  readonly name: string
-  readonly firmware: Firmware
-  readonly profile_id: string
-  readonly reservation_ip: string
-  readonly notes: string
-  /** Per-machine netplan override as a JSON string; empty means "inherit profile". */
-  readonly network_config: string
-  /** Friendly production network; address "" means not configured. */
-  readonly install_network: InstallNetwork
-}
-
-/** Network modes: inherit the profile, the friendly production form, or raw netplan. */
-type MachineNetworkMode = 'inherit' | 'production' | 'static' | 'advanced'
-
-/** Mutable local edit state; v-select `clearable` may set profile_id to null. */
-interface MachineFormState {
-  mac: string
-  name: string
-  firmware: Firmware
-  profile_id: string | null
-  reservation_ip: string
-  notes: string
-  networkMode: MachineNetworkMode
-  nics: NicForm[]
-  networkAdvanced: string
-  prodAddress: string
-  prodGateway: string
-  prodDns: string
-}
 
 const props = defineProps<{
   modelValue: boolean
@@ -66,97 +42,11 @@ const emit = defineEmits<{
   save: [values: MachineFormValues]
 }>()
 
-const MAC_REGEX = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i
-const HOSTNAME_REGEX =
-  /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i
-const IPV4_REGEX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
-
-const FIRMWARE_OPTIONS: readonly { title: string; value: Firmware }[] = [
-  { title: 'BIOS', value: 'bios' },
-  { title: 'UEFI x64', value: 'uefi_x64' },
-  { title: 'Unknown', value: 'unknown' },
-]
-
-const NETWORK_MODE_OPTIONS: readonly { title: string; value: MachineNetworkMode }[] = [
-  { title: 'Inherit from profile', value: 'inherit' },
-  { title: 'Production network (2-NIC install)', value: 'production' },
-  { title: 'Override interfaces', value: 'static' },
-  { title: 'Advanced (netplan JSON)', value: 'advanced' },
-]
-
-function emptyForm(): MachineFormState {
-  return {
-    mac: '',
-    name: '',
-    firmware: 'uefi_x64',
-    profile_id: '',
-    reservation_ip: '',
-    notes: '',
-    networkMode: 'inherit',
-    nics: [defaultNic()],
-    networkAdvanced: '',
-    prodAddress: '',
-    prodGateway: '',
-    prodDns: '',
-  }
-}
-
-/** Builds edit state from initial values, parsing the network override string. */
-function formFromInitial(initial?: Partial<MachineFormValues>): MachineFormState {
-  const base = emptyForm()
-  if (!initial) return base
-  const { network_config, install_network, ...rest } = initial
-  const state: MachineFormState = { ...base, ...rest }
-  // A configured production network takes precedence over a raw override.
-  if (install_network && install_network.address) {
-    state.networkMode = 'production'
-    state.prodAddress = install_network.address
-    state.prodGateway = install_network.gateway
-    state.prodDns = (install_network.dns ?? []).join(', ')
-    return state
-  }
-  const raw = (network_config ?? '').trim()
-  if (raw) {
-    try {
-      const parsed = parseNetworkConfig(JSON.parse(raw))
-      if (parsed.mode === 'static') {
-        state.networkMode = 'static'
-        state.nics = parsed.nics.length > 0 ? parsed.nics : [defaultNic()]
-      } else if (parsed.mode === 'advanced') {
-        state.networkMode = 'advanced'
-        state.networkAdvanced = parsed.raw
-      }
-      // parsed.mode === 'dhcp' only for an empty object, i.e. no real override.
-    } catch {
-      state.networkMode = 'advanced'
-      state.networkAdvanced = raw
-    }
-  }
-  return state
-}
-
-/** Serialises the raw netplan override ('' = inherit / production handled separately). */
-function serializeNetworkOverride(state: MachineFormState): string {
-  if (state.networkMode === 'static') return serializeNics(state.nics)
-  if (state.networkMode === 'advanced') return state.networkAdvanced.trim()
-  return ''
-}
-
-/** Builds the production network payload ('' address = not configured / cleared). */
-function productionNetwork(state: MachineFormState): InstallNetwork {
-  if (state.networkMode !== 'production') return { address: '', gateway: '', dns: [] }
-  return {
-    address: state.prodAddress.trim(),
-    gateway: state.prodGateway.trim(),
-    dns: state.prodDns
-      .split(/[,\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-  }
-}
-
-const form = ref<MachineFormState>(emptyForm())
+const form = ref<MachineFormState>(emptyMachineForm())
 const submitted = ref(false)
+/** The stored wipe flag when the dialog opened: arming is a false -> true change. */
+const initialWipe = ref({ wipe: false, dataDisk: '' })
+const confirmWipeOpen = ref(false)
 
 const profiles = ref<readonly Profile[]>([])
 const profilesError = ref<string | null>(null)
@@ -169,38 +59,26 @@ const title = computed(() => {
   return 'Register machine'
 })
 
+const selectedProfile = computed(
+  () => profiles.value.find((p) => p.id === form.value.profile_id) ?? null,
+)
+
+/** Shown for Flatcar profiles, and whenever a lifecycle value is already set. */
+const showLifecycle = computed(() => {
+  if (isRegisterUnknown.value) return false
+  const lc = form.value.lifecycle
+  const hasValues = Boolean(lc.dataDisk || lc.windowStartOverride || lc.wipeDataNextInstall)
+  return hasValues || selectedProfile.value?.os_family === 'flatcar'
+})
+
 const profileItems = computed(() =>
   profiles.value.map((p) => ({ title: `${p.name} (${p.os_family} ${p.release})`, value: p.id })),
 )
 
 /** Local validation, evaluated per field (empty array = valid). */
-const localErrors = computed<Readonly<Record<string, string>>>(() => {
-  const errors: Record<string, string> = {}
-  if (!form.value.mac.trim()) errors.mac = 'MAC address is required'
-  else if (!MAC_REGEX.test(form.value.mac.trim())) errors.mac = 'Enter a MAC like aa:bb:cc:dd:ee:ff'
-  if (!form.value.name.trim()) errors.name = 'Name is required'
-  else if (!HOSTNAME_REGEX.test(form.value.name.trim()))
-    errors.name = 'Enter a valid hostname (letters, digits, hyphens)'
-  if (form.value.reservation_ip.trim() && !IPV4_REGEX.test(form.value.reservation_ip.trim()))
-    errors.reservation_ip = 'Enter a valid IPv4 address'
-  if (isRegisterUnknown.value && !form.value.profile_id)
-    errors.profile_id = 'Profile is required when registering from an unknown boot'
-  if (form.value.networkMode === 'production') {
-    if (!CIDR_RE.test(form.value.prodAddress.trim()))
-      errors.prod_address = 'Enter an address in CIDR form, e.g. 10.0.0.10/24'
-    if (form.value.prodGateway.trim() && !IPV4_RE.test(form.value.prodGateway.trim()))
-      errors.prod_gateway = 'Enter a valid IPv4 gateway'
-  } else if (form.value.networkMode === 'static') {
-    Object.assign(errors, validateNics(form.value.nics))
-  } else if (form.value.networkMode === 'advanced' && form.value.networkAdvanced.trim()) {
-    try {
-      JSON.parse(form.value.networkAdvanced)
-    } catch {
-      errors.network_config = 'Network override must be valid JSON'
-    }
-  }
-  return errors
-})
+const localErrors = computed<Readonly<Record<string, string>>>(() =>
+  validateMachineForm(form.value, isRegisterUnknown.value),
+)
 
 const isValid = computed(() => Object.keys(localErrors.value).length === 0)
 
@@ -211,6 +89,18 @@ function fieldErrors(field: string): readonly string[] {
   if (server) messages.push(server)
   return messages
 }
+
+const lifecycleErrors = computed<Readonly<Record<string, readonly string[]>>>(() => ({
+  data_disk: fieldErrors('data_disk'),
+  window_start_override: fieldErrors('window_start_override'),
+  wipe_data_next_install: fieldErrors('wipe_data_next_install'),
+}))
+
+const wipeMessage = computed(
+  () =>
+    `The next install of ${form.value.name.trim() || 'this machine'} will format its data disk ` +
+    `${form.value.lifecycle.dataDisk.trim()}, erasing all container data and apps on it. Continue?`,
+)
 
 async function loadProfiles(): Promise<void> {
   profilesError.value = null
@@ -226,7 +116,12 @@ watch(
   (open) => {
     if (!open) return
     submitted.value = false
-    form.value = formFromInitial(props.initial)
+    confirmWipeOpen.value = false
+    form.value = machineFormFromInitial(props.initial)
+    initialWipe.value = {
+      wipe: form.value.lifecycle.wipeDataNextInstall,
+      dataDisk: form.value.lifecycle.dataDisk,
+    }
     void loadProfiles()
   },
   { immediate: true },
@@ -251,19 +146,20 @@ function updateNic(index: number, patch: Partial<NicForm>): void {
 function submit(): void {
   submitted.value = true
   if (!isValid.value) return
-  emit('save', {
-    mac: form.value.mac.trim().toLowerCase(),
-    name: form.value.name.trim(),
-    firmware: form.value.firmware,
-    profile_id: form.value.profile_id ?? '',
-    reservation_ip: form.value.reservation_ip.trim(),
-    notes: form.value.notes.trim(),
-    network_config: serializeNetworkOverride(form.value),
-    install_network: productionNetwork(form.value),
-  })
+  // Arming the one-shot wipe is destructive: confirm before emitting anything.
+  if (isWipeArming(initialWipe.value, form.value.lifecycle)) {
+    confirmWipeOpen.value = true
+    return
+  }
+  emit('save', buildMachineValues(form.value))
 }
 
-defineExpose({ form, submit, localErrors })
+function confirmWipe(): void {
+  confirmWipeOpen.value = false
+  emit('save', buildMachineValues(form.value))
+}
+
+defineExpose({ form, submit, localErrors, confirmWipeOpen, confirmWipe })
 </script>
 
 <template>
@@ -334,6 +230,15 @@ defineExpose({ form, submit, localErrors })
               label="Notes"
               rows="2"
               variant="outlined"
+            />
+
+            <MachineLifecycleFields
+              v-if="showLifecycle"
+              v-model="form.lifecycle"
+              :allow-wipe="isEdit"
+              class="mb-2"
+              :errors="lifecycleErrors"
+              :profile="selectedProfile"
             />
 
             <!-- Per-machine network override -->
@@ -497,6 +402,14 @@ defineExpose({ form, submit, localErrors })
           Save
         </v-btn>
       </v-card-actions>
+      <ConfirmDialog
+        v-model="confirmWipeOpen"
+        confirm-color="error"
+        confirm-label="Arm wipe and save"
+        :message="wipeMessage"
+        title="Wipe the data disk?"
+        @confirm="confirmWipe"
+      />
     </v-card>
   </v-dialog>
 </template>

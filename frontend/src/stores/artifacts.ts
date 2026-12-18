@@ -1,18 +1,26 @@
 /**
  * Artifacts store: server-paginated boot-file list (grouped by OS family,
  * release and version), TFTP/HTTP transfer activity, upload/replace/delete
- * actions, the Flatcar fetch trigger and the live `media_verify` progress
- * from the SSE stream. Components never call the artifacts API directly.
+ * actions, the Flatcar and Compose fetch triggers, Compose pin removal, the
+ * cached Nebraska package values of the update payloads, the mirrored
+ * Compose versions (for the profile editor) and the live `media_verify`
+ * progress from the SSE stream. Components never call the artifacts API directly.
  * All state updates replace arrays/objects immutably.
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import * as artifactsApi from '../api/artifacts'
-import type { ArtifactUploadInput, FlatcarFetchResult, Transfer } from '../api/artifacts'
+import type {
+  ArtifactUploadInput,
+  ComposeFetchResult,
+  FlatcarFetchResult,
+  Transfer,
+  UpdatePackage,
+} from '../api/artifacts'
 import type { BootArtifact, FlatcarChannel, ProvisioningEvent } from '../api/types'
 import { openEventStream, type CloseStream } from '../plugins/sse'
-import { groupArtifacts } from '../utils/artifacts'
+import { composeVersionsOf, groupArtifacts } from '../utils/artifacts'
 import { debounce } from '../utils/debounce'
 
 /** Keep the progress list short: it is a live feed, not a history. */
@@ -39,6 +47,10 @@ export const useArtifactsStore = defineStore('artifacts', () => {
   let closeMediaStream: CloseStream | null = null
 
   const artifactRows = computed(() => groupArtifacts(artifacts.value))
+
+  /** Mirrored Compose versions, newest first (loaded across all list pages). */
+  const composeVersions = ref<readonly string[]>([])
+  const updatePackages = ref<Readonly<Record<string, UpdatePackage>>>({})
 
   const transfers = ref<readonly Transfer[]>([])
   const transfersTotal = ref(0)
@@ -114,6 +126,39 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     }
   }
 
+  async function fetchCompose(version: string): Promise<ComposeFetchResult> {
+    fetching.value = true
+    try {
+      return await mutate(() => artifactsApi.fetchCompose(version))
+    } finally {
+      fetching.value = false
+    }
+  }
+
+  async function deleteComposePin(version: string): Promise<void> {
+    await mutate(() => artifactsApi.deleteComposePin(version))
+    await fetchArtifacts()
+  }
+
+  /** Nebraska package values for an update payload version, cached per version. */
+  async function loadUpdatePackage(version: string): Promise<UpdatePackage> {
+    const cached = updatePackages.value[version]
+    if (cached) return cached
+    const pkg = await artifactsApi.getUpdatePackage(version)
+    updatePackages.value = { ...updatePackages.value, [version]: pkg }
+    return pkg
+  }
+
+  /** Refresh the mirrored Compose versions; a failure keeps the previous list. */
+  async function loadComposeVersions(): Promise<readonly string[]> {
+    try {
+      composeVersions.value = composeVersionsOf(await artifactsApi.listAllArtifacts())
+    } catch {
+      // The editor still works (the server checks compose_version); keep the old list.
+    }
+    return composeVersions.value
+  }
+
   const refreshSoon = debounce(() => void fetchArtifacts(), REFRESH_DELAY_MS)
 
   function onMediaEvent(event: ProvisioningEvent): void {
@@ -171,6 +216,8 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     uploading,
     fetching,
     artifactRows,
+    composeVersions,
+    updatePackages,
     mediaEvents,
     transfers,
     transfersTotal,
@@ -182,6 +229,10 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     deleteArtifact,
     fetchTransfers,
     fetchFlatcar,
+    fetchCompose,
+    deleteComposePin,
+    loadUpdatePackage,
+    loadComposeVersions,
     subscribeMediaVerify,
     unsubscribeMediaVerify,
   }

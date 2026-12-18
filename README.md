@@ -9,13 +9,14 @@ Supported operating systems:
 | OS | Releases | Installer | Notes |
 |---|---|---|---|
 | Ubuntu Server | 22.04 (jammy), 24.04 (noble) | **autoinstall** (cloud-init NoCloud seed) | |
-| Flatcar Container Linux | stable, beta, alpha channels (or a pinned version), **amd64 only** | Ignition + `flatcar-install` from a local, signature-verified mirror | hardened SSH and firewall, first-boot verification ([`specs/002-flatcar/`](specs/002-flatcar/)) |
+| Flatcar Container Linux | stable, beta, alpha channels (or a pinned version), **amd64 only** | Ignition + `flatcar-install` from a local, signature-verified mirror | hardened SSH and firewall, first-boot verification ([`specs/002-flatcar/`](specs/002-flatcar/)); day-2 lifecycle: updates from an internal Nebraska server in maintenance windows, a data disk kept across reinstall, Docker Compose as a pinned sysext ([`specs/003-flatcar-lifecycle/`](specs/003-flatcar-lifecycle/)) |
  Machines, installation profiles, DHCP configuration,
 boot artifacts, and full provisioning history are managed through a Go
 ([Kratos](https://go-kratos.dev/)) API and a Vue 3 + Vuetify web interface.
 
-See [`specs/001-netboot-manager/`](specs/001-netboot-manager/) and
-[`specs/002-flatcar/`](specs/002-flatcar/) for the full spec, plan, data model,
+See [`specs/001-netboot-manager/`](specs/001-netboot-manager/),
+[`specs/002-flatcar/`](specs/002-flatcar/) and
+[`specs/003-flatcar-lifecycle/`](specs/003-flatcar-lifecycle/) for the full spec, plan, data model,
 and API contracts, and
 [`.specify/memory/constitution.md`](.specify/memory/constitution.md) for the
 project's engineering principles.

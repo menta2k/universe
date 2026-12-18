@@ -21,18 +21,31 @@ var _ = binding.EncodeURL
 const _ = http.SupportPackageIsVersion1
 
 const OperationArtifactServiceDeleteArtifact = "/netboot.v1.ArtifactService/DeleteArtifact"
+const OperationArtifactServiceDeleteComposePin = "/netboot.v1.ArtifactService/DeleteComposePin"
+const OperationArtifactServiceFetchCompose = "/netboot.v1.ArtifactService/FetchCompose"
 const OperationArtifactServiceFetchFlatcar = "/netboot.v1.ArtifactService/FetchFlatcar"
 const OperationArtifactServiceGetArtifact = "/netboot.v1.ArtifactService/GetArtifact"
+const OperationArtifactServiceGetUpdatePackage = "/netboot.v1.ArtifactService/GetUpdatePackage"
 const OperationArtifactServiceListArtifacts = "/netboot.v1.ArtifactService/ListArtifacts"
 const OperationArtifactServiceListTransfers = "/netboot.v1.ArtifactService/ListTransfers"
 
 type ArtifactServiceHTTPServer interface {
 	DeleteArtifact(context.Context, *GetArtifactRequest) (*emptypb.Empty, error)
+	// DeleteComposePin DeleteComposePin removes a Compose version's pin; refused (409) while a
+	// profile references the version.
+	DeleteComposePin(context.Context, *ComposePinRequest) (*emptypb.Empty, error)
+	// FetchCompose FetchCompose mirrors a docker-compose sysext image, verifies it against
+	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+	// FetchFlatcar; progress arrives as media_verify events.
+	FetchCompose(context.Context, *FetchComposeRequest) (*FetchComposeReply, error)
 	// FetchFlatcar FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error)
 	GetArtifact(context.Context, *GetArtifactRequest) (*BootArtifact, error)
+	// GetUpdatePackage GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+	// for a mirrored Flatcar update payload (003).
+	GetUpdatePackage(context.Context, *UpdatePackageRequest) (*UpdatePackage, error)
 	ListArtifacts(context.Context, *PageRequest) (*ListArtifactsReply, error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersReply, error)
@@ -45,6 +58,9 @@ func RegisterArtifactServiceHTTPServer(s *http.Server, srv ArtifactServiceHTTPSe
 	r.GET("/api/v1/artifacts/{id}", _ArtifactService_GetArtifact0_HTTP_Handler(srv))
 	r.DELETE("/api/v1/artifacts/{id}", _ArtifactService_DeleteArtifact0_HTTP_Handler(srv))
 	r.POST("/api/v1/artifacts/flatcar:fetch", _ArtifactService_FetchFlatcar0_HTTP_Handler(srv))
+	r.POST("/api/v1/artifacts/compose:fetch", _ArtifactService_FetchCompose0_HTTP_Handler(srv))
+	r.DELETE("/api/v1/artifacts/compose-pins/{version}", _ArtifactService_DeleteComposePin0_HTTP_Handler(srv))
+	r.GET("/api/v1/artifacts/update-packages/{version}", _ArtifactService_GetUpdatePackage0_HTTP_Handler(srv))
 }
 
 func _ArtifactService_ListArtifacts0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
@@ -151,13 +167,89 @@ func _ArtifactService_FetchFlatcar0_HTTP_Handler(srv ArtifactServiceHTTPServer) 
 	}
 }
 
+func _ArtifactService_FetchCompose0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in FetchComposeRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceFetchCompose)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.FetchCompose(ctx, req.(*FetchComposeRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*FetchComposeReply)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _ArtifactService_DeleteComposePin0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in ComposePinRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceDeleteComposePin)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.DeleteComposePin(ctx, req.(*ComposePinRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*emptypb.Empty)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _ArtifactService_GetUpdatePackage0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in UpdatePackageRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceGetUpdatePackage)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.GetUpdatePackage(ctx, req.(*UpdatePackageRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*UpdatePackage)
+		return ctx.Result(200, reply)
+	}
+}
+
 type ArtifactServiceHTTPClient interface {
 	DeleteArtifact(ctx context.Context, req *GetArtifactRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
+	// DeleteComposePin DeleteComposePin removes a Compose version's pin; refused (409) while a
+	// profile references the version.
+	DeleteComposePin(ctx context.Context, req *ComposePinRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
+	// FetchCompose FetchCompose mirrors a docker-compose sysext image, verifies it against
+	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+	// FetchFlatcar; progress arrives as media_verify events.
+	FetchCompose(ctx context.Context, req *FetchComposeRequest, opts ...http.CallOption) (rsp *FetchComposeReply, err error)
 	// FetchFlatcar FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(ctx context.Context, req *FetchFlatcarRequest, opts ...http.CallOption) (rsp *FetchFlatcarReply, err error)
 	GetArtifact(ctx context.Context, req *GetArtifactRequest, opts ...http.CallOption) (rsp *BootArtifact, err error)
+	// GetUpdatePackage GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+	// for a mirrored Flatcar update payload (003).
+	GetUpdatePackage(ctx context.Context, req *UpdatePackageRequest, opts ...http.CallOption) (rsp *UpdatePackage, err error)
 	ListArtifacts(ctx context.Context, req *PageRequest, opts ...http.CallOption) (rsp *ListArtifactsReply, err error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(ctx context.Context, req *ListTransfersRequest, opts ...http.CallOption) (rsp *ListTransfersReply, err error)
@@ -178,6 +270,37 @@ func (c *ArtifactServiceHTTPClientImpl) DeleteArtifact(ctx context.Context, in *
 	opts = append(opts, http.Operation(OperationArtifactServiceDeleteArtifact))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteComposePin DeleteComposePin removes a Compose version's pin; refused (409) while a
+// profile references the version.
+func (c *ArtifactServiceHTTPClientImpl) DeleteComposePin(ctx context.Context, in *ComposePinRequest, opts ...http.CallOption) (*emptypb.Empty, error) {
+	var out emptypb.Empty
+	pattern := "/api/v1/artifacts/compose-pins/{version}"
+	path := binding.EncodeURL(pattern, in, true)
+	opts = append(opts, http.Operation(OperationArtifactServiceDeleteComposePin))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FetchCompose FetchCompose mirrors a docker-compose sysext image, verifies it against
+// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+// FetchFlatcar; progress arrives as media_verify events.
+func (c *ArtifactServiceHTTPClientImpl) FetchCompose(ctx context.Context, in *FetchComposeRequest, opts ...http.CallOption) (*FetchComposeReply, error) {
+	var out FetchComposeReply
+	pattern := "/api/v1/artifacts/compose:fetch"
+	path := binding.EncodeURL(pattern, in, false)
+	opts = append(opts, http.Operation(OperationArtifactServiceFetchCompose))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +328,21 @@ func (c *ArtifactServiceHTTPClientImpl) GetArtifact(ctx context.Context, in *Get
 	pattern := "/api/v1/artifacts/{id}"
 	path := binding.EncodeURL(pattern, in, true)
 	opts = append(opts, http.Operation(OperationArtifactServiceGetArtifact))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetUpdatePackage GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+// for a mirrored Flatcar update payload (003).
+func (c *ArtifactServiceHTTPClientImpl) GetUpdatePackage(ctx context.Context, in *UpdatePackageRequest, opts ...http.CallOption) (*UpdatePackage, error) {
+	var out UpdatePackage
+	pattern := "/api/v1/artifacts/update-packages/{version}"
+	path := binding.EncodeURL(pattern, in, true)
+	opts = append(opts, http.Operation(OperationArtifactServiceGetUpdatePackage))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
 	if err != nil {

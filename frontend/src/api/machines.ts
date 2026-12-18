@@ -27,6 +27,10 @@ export interface CreateMachineInput {
   readonly network_config?: string
   /** Friendly production network; address "" means not configured. */
   readonly install_network?: InstallNetwork
+  /** Flatcar data disk, a /dev/disk/by-id/… path (003). */
+  readonly data_disk?: string
+  /** Maintenance-window start override, e.g. "Sun 04:00" (003). */
+  readonly window_start_override?: string
 }
 
 export interface UpdateMachineInput {
@@ -38,6 +42,12 @@ export interface UpdateMachineInput {
   readonly network_config?: string
   /** Friendly production network; send with address "" to clear it. */
   readonly install_network?: InstallNetwork
+  /** Flatcar data disk; "" clears it (and disarms a pending wipe). Omitted = unchanged. */
+  readonly data_disk?: string
+  /** Window start override; "" clears it. Omitted = unchanged. */
+  readonly window_start_override?: string
+  /** One-shot data-disk wipe on the next install; arming requires a data_disk. */
+  readonly wipe_data_next_install?: boolean
 }
 
 export interface UnknownBoot {

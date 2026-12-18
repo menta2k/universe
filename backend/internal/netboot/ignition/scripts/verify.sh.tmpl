@@ -7,6 +7,15 @@ EXPECTED_DISK='__ROOT_DISK_ID__'
 WANT_HOSTNAME={{shq .Hostname}}
 PROD_ADDRESS={{shq .ProdAddress}}
 PROD_GATEWAY={{shq .ProdGateway}}
+WANT_GROUP={{shq .UpdateGroup}}
+WANT_SERVER={{shq .UpdateServer}}
+REBOOT_STRATEGY={{shq .RebootStrategy}}
+{{- if .DataDisk}}
+DATA_DISK={{shq .DataDisk}}
+{{- end}}
+{{- if .ComposeVersion}}
+COMPOSE_VERSION={{shq .ComposeVersion}}
+{{- end}}
 {{template "diskid"}}
 
 CHECKS=
@@ -32,6 +41,55 @@ prod_address() {
 	ip -o addr show | grep -qF " $PROD_ADDRESS " || return 1
 	[ -z "$PROD_GATEWAY" ] || ip route show default | grep -qF "via $PROD_GATEWAY "
 }
+
+# update_conf (003): GROUP/SERVER as rendered ("default" = no SERVER line),
+# and locksmithd running unless reboots are off.
+conf_value() { sed -n "s/^$1=//p" /etc/flatcar/update.conf 2>/dev/null | tail -n 1; }
+GOT_GROUP=$(conf_value GROUP)
+GOT_SERVER=$(conf_value SERVER)
+[ -n "$GOT_SERVER" ] || GOT_SERVER=default
+LOCKSMITH=inactive
+systemctl is-active --quiet locksmithd && LOCKSMITH=active
+ok=false
+if [ "$GOT_GROUP" = "$WANT_GROUP" ] && [ "$GOT_SERVER" = "$WANT_SERVER" ] &&
+	{ [ "$REBOOT_STRATEGY" = off ] || [ "$LOCKSMITH" = active ]; }; then ok=true; fi
+add update_conf "$ok" "group=$GOT_GROUP server=$GOT_SERVER locksmithd=$LOCKSMITH"
+{{- if .DataDisk}}
+
+# data_disk_mounted / docker_on_data_disk (003, research R8).
+DATA_SRC=$(findmnt -no SOURCE /var/mnt/data 2>/dev/null || true)
+DATA_DEV=$(readlink -f "$DATA_SRC" 2>/dev/null || true)
+WANT_DEV=$(readlink -f "$DATA_DISK-part1" 2>/dev/null || true)
+DATA_PARENT=$(lsblk -no PKNAME "$DATA_DEV" 2>/dev/null | head -n 1)
+ROOT_PARENT=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -n 1)
+ok=false
+if [ -n "$DATA_DEV" ] && [ "$DATA_DEV" = "$WANT_DEV" ] && [ "$DATA_PARENT" != "$ROOT_PARENT" ]; then ok=true; fi
+add data_disk_mounted "$ok" "source=$DATA_DEV parent=$DATA_PARENT root=$ROOT_PARENT"
+# A bind mount's source reads like /dev/vdb1[/docker].
+backing() { findmnt -no SOURCE -T "$1" 2>/dev/null | sed 's/\[.*//' | head -n 1; }
+GOT_DOCKER=$(backing /var/lib/docker)
+GOT_CONTAINERD=$(backing /var/lib/containerd)
+ok=false
+if [ -n "$DATA_SRC" ] && [ "$GOT_DOCKER" = "$DATA_SRC" ] && [ "$GOT_CONTAINERD" = "$DATA_SRC" ]; then ok=true; fi
+add docker_on_data_disk "$ok" "docker=$GOT_DOCKER containerd=$GOT_CONTAINERD"
+{{- end}}
+{{- if .ComposeVersion}}
+
+# compose_available (003): the sysext's plugin answers with the pinned
+# version; systemd-sysext may still be merging, so allow a short wait.
+GOT_COMPOSE=
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+	GOT_COMPOSE=$(docker compose version --short 2>&1) && break # docker's status, not head's
+	sleep 5
+done
+GOT_COMPOSE=$(printf '%s\n' "$GOT_COMPOSE" | head -n 1)
+GOT_COMPOSE=${GOT_COMPOSE#v}
+if [ "$GOT_COMPOSE" = "$COMPOSE_VERSION" ]; then
+	add compose_available true "version=$GOT_COMPOSE"
+else
+	add compose_available false "error=$GOT_COMPOSE"
+fi
+{{- end}}
 
 check ssh_listening "sshd listens on :22" ssh_listening
 check firewall_active "nftables active, table inet netbootd loaded" firewall_active

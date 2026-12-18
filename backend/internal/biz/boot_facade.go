@@ -22,8 +22,8 @@ func (f *BootFacade) BootInfoBySession(ctx context.Context, sessionID string) (*
 	return f.machines.BootInfoBySession(ctx, sessionID)
 }
 
-func (f *BootFacade) ReportInstall(ctx context.Context, sessionID, status, logTail string) error {
-	return f.sessions.ReportInstall(ctx, sessionID, status, logTail)
+func (f *BootFacade) ReportInstall(ctx context.Context, sessionID string, rep InstallReport) error {
+	return f.sessions.ReportInstall(ctx, sessionID, rep)
 }
 
 func (f *BootFacade) MarkInstallStarted(ctx context.Context, sessionID string) error {

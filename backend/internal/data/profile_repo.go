@@ -25,6 +25,8 @@ const profileCols = `p.id, p.name, p.version, p.os_family, p.release, p.flatcar_
 	p.network_config, p.packages, p.ssh_authorized_keys, coalesce(p.user_data_template,''),
 	p.late_commands, p.kernel_cmdline_extra, p.keyboard_layout, p.keyboard_variant,
 	p.locale, p.timezone, p.install_username, p.install_password_hash, p.default_dns,
+	p.update_source, p.update_group, p.reboot_strategy, p.window_start, p.window_length,
+	p.data_disk_enabled, p.data_fs, p.compose_version, p.compose_stacks,
 	p.created_at, p.updated_at,
 	(SELECT count(*) FROM machines m WHERE m.profile_id = p.id)`
 
@@ -36,6 +38,8 @@ func scanProfile(row pgx.Row) (*biz.Profile, error) {
 		&network, &p.Packages, &p.SSHAuthorizedKeys, &p.UserDataTemplate,
 		&p.LateCommands, &p.KernelCmdlineExtra, &p.KeyboardLayout, &p.KeyboardVariant,
 		&p.Locale, &p.Timezone, &p.InstallUsername, &p.InstallPasswordHash, &p.DefaultDNS,
+		&p.UpdateSource, &p.UpdateGroup, &p.RebootStrategy, &p.WindowStart, &p.WindowLength,
+		&p.DataDiskEnabled, &p.DataFS, &p.ComposeVersion, &p.ComposeStacks,
 		&p.CreatedAt, &p.UpdatedAt, &p.AssignedMachines)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
@@ -99,16 +103,20 @@ func (r *ProfileRepo) Create(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		`INSERT INTO profiles (name, release, storage_layout, network_config,
 		   packages, ssh_authorized_keys, user_data_template, late_commands, kernel_cmdline_extra,
 		   keyboard_layout, keyboard_variant, locale, timezone, install_username, install_password_hash,
-		   default_dns, os_family, flatcar_version, install_disk, firewall_allow, butane_extra)
+		   default_dns, os_family, flatcar_version, install_disk, firewall_allow, butane_extra,
+		   update_source, update_group, reboot_strategy, window_start, window_length,
+		   data_disk_enabled, data_fs, compose_version, compose_stacks)
 		 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7,''), $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		   $17::os_family, $18, $19, $20, $21)
+		   $17::os_family, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
 		 RETURNING `+profileColsSelf,
 		p.Name, releaseOfProfile(p), storage, network, orEmptySlice(p.Packages),
 		p.SSHAuthorizedKeys, p.UserDataTemplate, orEmptySlice(p.LateCommands),
 		p.KernelCmdlineExtra, defaultStr(p.KeyboardLayout, "us"), p.KeyboardVariant,
 		defaultStr(p.Locale, "en_US.UTF-8"), p.Timezone,
 		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
-		string(familyOf(p)), p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra))
+		string(familyOf(p)), p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra,
+		string(p.UpdateSource), p.UpdateGroup, rebootOf(p), p.WindowStart, p.WindowLength,
+		p.DataDiskEnabled, dataFSOf(p), p.ComposeVersion, orEmptySlice(p.ComposeStacks)))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"profiles_name_key": "profile name already in use",
@@ -148,15 +156,10 @@ func (r *ProfileRepo) Update(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		   keyboard_layout = $11, keyboard_variant = $12, locale = $13, timezone = $14,
 		   install_username = $15, install_password_hash = $16, default_dns = $17,
 		   flatcar_version = $18, install_disk = $19, firewall_allow = $20, butane_extra = $21,
-		   updated_at = now()
-		 WHERE id = $1 RETURNING `+profileColsSelf,
-		p.ID, p.Version, releaseOfProfile(p), storage, network,
-		orEmptySlice(p.Packages), p.SSHAuthorizedKeys, p.UserDataTemplate,
-		orEmptySlice(p.LateCommands), p.KernelCmdlineExtra,
-		defaultStr(p.KeyboardLayout, "us"), p.KeyboardVariant,
-		defaultStr(p.Locale, "en_US.UTF-8"), p.Timezone,
-		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
-		p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra))
+		   update_source = $22, update_group = $23, reboot_strategy = $24, window_start = $25,
+		   window_length = $26, data_disk_enabled = $27, data_fs = $28, compose_version = $29,
+		   compose_stacks = $30, updated_at = now()
+		 WHERE id = $1 RETURNING `+profileColsSelf, profileUpdateArgs(p, storage, network)...))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"profiles_name_key": "profile name already in use"})
@@ -165,6 +168,21 @@ func (r *ProfileRepo) Update(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		return nil, fmt.Errorf("commit profile update: %w", err)
 	}
 	return updated, nil
+}
+
+// profileUpdateArgs are Update's $1..$30, in column order.
+func profileUpdateArgs(p *biz.Profile, storage, network []byte) []any {
+	return []any{
+		p.ID, p.Version, releaseOfProfile(p), storage, network,
+		orEmptySlice(p.Packages), p.SSHAuthorizedKeys, p.UserDataTemplate,
+		orEmptySlice(p.LateCommands), p.KernelCmdlineExtra,
+		defaultStr(p.KeyboardLayout, "us"), p.KeyboardVariant,
+		defaultStr(p.Locale, "en_US.UTF-8"), p.Timezone,
+		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
+		p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra,
+		string(p.UpdateSource), p.UpdateGroup, rebootOf(p), p.WindowStart, p.WindowLength,
+		p.DataDiskEnabled, dataFSOf(p), p.ComposeVersion, orEmptySlice(p.ComposeStacks),
+	}
 }
 
 // Delete removes a profile, mapping the FK RESTRICT violation to ErrProfileInUse.
@@ -189,6 +207,8 @@ const profileColsSelf = `id, name, version, os_family, release, flatcar_version,
 	network_config, packages, ssh_authorized_keys, coalesce(user_data_template,''),
 	late_commands, kernel_cmdline_extra, keyboard_layout, keyboard_variant,
 	locale, timezone, install_username, install_password_hash, default_dns,
+	update_source, update_group, reboot_strategy, window_start, window_length,
+	data_disk_enabled, data_fs, compose_version, compose_stacks,
 	created_at, updated_at, 0::bigint`
 
 // familyOf defaults an unset family to Ubuntu (legacy callers).
@@ -228,4 +248,20 @@ func orEmptySlice(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// rebootOf defaults an unset reboot strategy to reboot (the column default).
+func rebootOf(p *biz.Profile) string {
+	if p.RebootStrategy == "" {
+		return string(biz.RebootAuto)
+	}
+	return string(p.RebootStrategy)
+}
+
+// dataFSOf defaults an unset data filesystem to ext4 (the column default).
+func dataFSOf(p *biz.Profile) string {
+	if p.DataFS == "" {
+		return string(biz.DataFSExt4)
+	}
+	return string(p.DataFS)
 }

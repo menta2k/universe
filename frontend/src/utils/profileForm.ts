@@ -5,7 +5,8 @@
  *
  * Ubuntu payloads never carry Flatcar fields and Flatcar payloads never carry
  * Ubuntu-only fields (storage, network, packages, keyboard, ...): the server
- * rejects them (002-flatcar admin-api.md).
+ * rejects them (002-flatcar admin-api.md). The Flatcar lifecycle fields
+ * (003: updates, data disk, Compose) live in `lifecycle` (utils/lifecycle).
  */
 import type { FlatcarProfileInput, ProfileInput, UbuntuProfileInput } from '../api/profiles'
 import type { FlatcarChannel, OSFamily, Profile, StorageMode, UbuntuRelease } from '../api/types'
@@ -15,6 +16,13 @@ import {
   validateFlatcarForm,
   type FlatcarFormState,
 } from './flatcar'
+import {
+  buildLifecyclePayload,
+  emptyLifecycleForm,
+  lifecycleFromProfile,
+  validateLifecycleForm,
+  type LifecycleFormState,
+} from './lifecycle'
 import {
   defaultNic,
   parseNetworkConfig,
@@ -50,6 +58,7 @@ export interface ProfileFormState {
   kernelCmdlineExtra: string
   userDataTemplate: string
   flatcar: FlatcarFormState
+  lifecycle: LifecycleFormState
 }
 
 const SSH_KEY_RE = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-ssh-\S+)\s+\S+/
@@ -78,6 +87,7 @@ export function emptyForm(): ProfileFormState {
     kernelCmdlineExtra: '',
     userDataTemplate: '',
     flatcar: emptyFlatcarForm(),
+    lifecycle: emptyLifecycleForm(),
   }
 }
 
@@ -124,6 +134,7 @@ export function fromProfile(profile: Profile): ProfileFormState {
     userDataTemplate: profile.user_data_template ?? '',
     ...networkFromConfig(profile.network_config),
     flatcar: family === 'flatcar' ? flatcarFromProfile(profile) : base.flatcar,
+    lifecycle: family === 'flatcar' ? lifecycleFromProfile(profile) : base.lifecycle,
   }
 }
 
@@ -176,7 +187,8 @@ export function validateProfileForm(form: ProfileFormState): Record<string, stri
   validateAccess(form, errors)
   if (form.kernelCmdlineExtra.includes('\n'))
     errors.kernel_cmdline_extra = 'Kernel cmdline must not contain newlines'
-  if (form.osFamily === 'flatcar') Object.assign(errors, validateFlatcarForm(form.flatcar))
+  if (form.osFamily === 'flatcar')
+    Object.assign(errors, validateFlatcarForm(form.flatcar), validateLifecycleForm(form.lifecycle))
   else validateUbuntu(form, errors)
   return errors
 }
@@ -242,10 +254,33 @@ function flatcarPayload(form: ProfileFormState): FlatcarProfileInput {
     install_disk: fc.installDisk.trim(),
     firewall_allow: cleanList(fc.firewallAllow),
     butane_extra: fc.butaneExtra.trim() ? fc.butaneExtra : '',
+    ...buildLifecyclePayload(form.lifecycle),
   }
 }
 
 /** Build the create/update payload for the form's OS family. */
 export function buildProfilePayload(form: ProfileFormState): ProfileInput {
   return form.osFamily === 'flatcar' ? flatcarPayload(form) : ubuntuPayload(form)
+}
+
+/**
+ * Messages for a list field whose errors may be indexed (`firewall_allow[1]`,
+ * `compose_stacks[0]`): the list-level messages first, then each indexed one
+ * prefixed with its entry, so they can all show on a single combobox.
+ */
+export function indexedFieldErrors(
+  field: string,
+  entries: readonly string[],
+  keys: Iterable<string>,
+  lookup: (key: string) => readonly string[],
+): string[] {
+  const prefix = `${field}[`
+  const indexed = [...new Set(keys)].flatMap((key) => {
+    if (!key.startsWith(prefix) || !key.endsWith(']')) return []
+    const index = Number(key.slice(prefix.length, -1))
+    if (!Number.isInteger(index) || index < 0) return []
+    const entry = entries[index] ?? `entry ${index + 1}`
+    return lookup(key).map((message) => `${entry}: ${message}`)
+  })
+  return [...lookup(field), ...indexed]
 }

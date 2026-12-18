@@ -1,0 +1,69 @@
+{{define "preflight"}}
+# BEGIN preflight
+# Data-disk preflight (003, research R3 and contracts §2): runs before
+# flatcar-install and before anything is written to a disk. It keeps a
+# netbootd data disk, accepts a blank one, and refuses anything else unless
+# this session consumed the machine's one-shot wipe flag.
+DATA_DISK={{shq .DataDisk}}
+DATA_FS={{shq .DataFS}}
+DATA_WIPE={{shq .DataWipe}}
+
+# preflight_fail REASON FOUND reports the refusal (found reduced to safe
+# characters) and stops the install.
+preflight_fail() {
+	_found=$(printf '%s' "$2" | tr -c 'A-Za-z0-9 ._:=/-' '_' | cut -c1-200)
+	echo "netbootd: data disk preflight failed: $1 ($_found)" >&2
+	trap - EXIT
+	curl -fsS --retry 5 --max-time 30 -X POST --data-urlencode status=failed \
+		--data-urlencode "reason=$1" --data-urlencode "found=$_found" "$REPORT_URL" || true
+	exit 1
+}
+
+# pf_field ROW NAME prints NAME's value from an lsblk -P row; NAME must start
+# the row or follow a space, so TYPE never matches FSTYPE or PTTYPE.
+pf_field() { printf '%s' "$1" | sed -n "s/^\(.* \)\{0,1\}$2=\"\([^\"]*\)\".*/\2/p"; }
+
+# pf_summary DISKROW PARTROWS COUNT describes what the disk holds.
+pf_summary() {
+	if [ "$3" -gt 0 ]; then
+		_first=$(printf '%s\n' "$2" | head -n 1)
+		printf '%s partition table %s parts: %s label=%s' "$(pf_field "$1" PTTYPE)" "$3" \
+			"$(pf_field "$_first" FSTYPE)" "$(pf_field "$_first" LABEL)"
+	else
+		printf '%s label=%s' "$(pf_field "$1" FSTYPE)" "$(pf_field "$1" LABEL)"
+	fi
+}
+
+preflight_data_disk() {
+	[ -e "$DATA_DISK" ] || preflight_fail data_disk_missing "$DATA_DISK"
+	_data=$(readlink -f "$DATA_DISK")
+	_inst=$(readlink -f "$DISK")
+	[ "$_data" != "$_inst" ] || preflight_fail data_disk_same_as_install "$_data"
+	# Fail closed: a probe that errors must never read as a blank disk.
+	command -v wipefs >/dev/null && command -v lsblk >/dev/null ||
+		preflight_fail data_disk_probe_failed "wipefs or lsblk not found"
+	_sigs=$(wipefs -n --noheadings -o TYPE "$_data" 2>/dev/null) ||
+		preflight_fail data_disk_probe_failed "wipefs failed"
+	_rows=$(lsblk -nP -o TYPE,PTTYPE,PARTLABEL,FSTYPE,LABEL "$_data" 2>/dev/null) ||
+		preflight_fail data_disk_probe_failed "lsblk failed"
+	_disk=$(printf '%s\n' "$_rows" | head -n 1)
+	case "$_disk" in
+	'TYPE="disk"'*) ;; # a whole disk, never a partition of another disk
+	*) preflight_fail data_disk_not_a_disk "type=$(pf_field "$_disk" TYPE)" ;;
+	esac
+	_parts=$(printf '%s\n' "$_rows" | grep '^TYPE="part"' || true)
+	_n=$(printf '%s' "$_parts" | grep -c . || true)
+	if [ -z "$_sigs" ] && [ "$_n" -eq 0 ] && [ -z "$(pf_field "$_disk" FSTYPE)" ]; then
+		return 0 # blank: Ignition partitions and formats it
+	fi
+	if [ "$_n" -eq 1 ] && [ "$(pf_field "$_disk" PTTYPE)" = gpt ] &&
+		[ "$(pf_field "$_parts" PARTLABEL)" = nb-data ] &&
+		[ "$(pf_field "$_parts" FSTYPE)" = "$DATA_FS" ] &&
+		[ "$(pf_field "$_parts" LABEL)" = nb-data ]; then
+		return 0 # a netbootd data disk: kept as is
+	fi
+	[ "$DATA_WIPE" = 1 ] && return 0 # Ignition wipes it on first boot
+	preflight_fail data_disk_foreign "$(pf_summary "$_disk" "$_parts" "$_n")"
+}
+# END preflight
+{{- end}}

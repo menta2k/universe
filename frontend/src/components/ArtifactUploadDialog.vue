@@ -4,19 +4,26 @@
  * kind and, for Ubuntu kernel/initrd, a release, then a file. Flatcar files
  * (kernel, initrd, image) also need the channel, the version and the
  * detached `.sig` signature, which the server verifies before storing.
- * Validates locally and renders server-side field errors inline. The parent
+ * Hash-pinned media (003: a Flatcar update payload, or a Compose sysext
+ * image) carry a declared SHA-256 instead of a signature. Validates locally and renders server-side field errors inline. The parent
  * owns the API call and passes failures back via `serverErrors`; an
  * indeterminate progress bar shows while `saving`.
  */
 import { computed, ref, watch } from 'vue'
 
+import { PINNED_KINDS } from '../api/artifacts'
 import type { ArtifactKind, FlatcarChannel, OSFamily, UbuntuRelease } from '../api/types'
 import { FLATCAR_CHANNEL_OPTIONS, validateFlatcarVersion } from '../utils/flatcar'
+import { validateComposeVersion } from '../utils/lifecycle'
 
 export type ArtifactDialogMode = 'upload' | 'replace'
 
+/** Upload target: an OS family, or the unscoped Compose images. */
+type UploadFamily = OSFamily | 'compose'
+
 export interface ArtifactFormValues {
-  readonly os_family: OSFamily
+  /** '' for Compose images (not tied to an OS family). */
+  readonly os_family: OSFamily | ''
   readonly kind: ArtifactKind
   readonly ubuntu_release: UbuntuRelease | ''
   readonly file: File
@@ -24,16 +31,19 @@ export interface ArtifactFormValues {
   readonly release?: FlatcarChannel
   readonly version?: string
   readonly signature?: File
+  /** Pinned kinds only: the declared SHA-256 (64 lowercase hex). */
+  readonly sha256?: string
 }
 
 interface ArtifactFormState {
-  os_family: OSFamily
+  os_family: UploadFamily
   kind: ArtifactKind
   ubuntu_release: UbuntuRelease | ''
   release: FlatcarChannel | ''
   version: string
   file: File | null
   signature: File | null
+  sha256: string
 }
 
 const props = defineProps<{
@@ -63,12 +73,20 @@ const FLATCAR_KIND_OPTIONS: readonly { title: string; value: ArtifactKind }[] = 
   { title: 'Kernel (flatcar_production_pxe.vmlinuz)', value: 'kernel' },
   { title: 'Initrd (flatcar_production_pxe_image.cpio.gz)', value: 'initrd' },
   { title: 'Install image (flatcar_production_image.bin.bz2)', value: 'flatcar_image' },
+  { title: 'Update payload (flatcar_production_update.gz)', value: 'flatcar_update' },
 ]
 
-const OS_OPTIONS: readonly { title: string; value: OSFamily }[] = [
+const COMPOSE_KIND_OPTIONS: readonly { title: string; value: ArtifactKind }[] = [
+  { title: 'Compose sysext image (docker-compose-<version>-x86-64.raw)', value: 'compose_sysext' },
+]
+
+const OS_OPTIONS: readonly { title: string; value: UploadFamily }[] = [
   { title: 'Ubuntu / shared', value: 'ubuntu' },
   { title: 'Flatcar', value: 'flatcar' },
+  { title: 'Compose', value: 'compose' },
 ]
+
+const SHA256_RE = /^[0-9a-f]{64}$/i
 
 const RELEASE_OPTIONS: readonly { title: string; value: UbuntuRelease }[] = [
   { title: 'Jammy (22.04)', value: 'jammy' },
@@ -84,6 +102,7 @@ function emptyForm(): ArtifactFormState {
     version: '',
     file: null,
     signature: null,
+    sha256: '',
   }
 }
 
@@ -94,12 +113,28 @@ const isReplace = computed(() => props.mode === 'replace')
 const title = computed(() => (isReplace.value ? 'Replace boot file' : 'Upload boot file'))
 
 const isFlatcar = computed(() => form.value.os_family === 'flatcar')
-const kindOptions = computed(() => (isFlatcar.value ? FLATCAR_KIND_OPTIONS : KIND_OPTIONS))
+const isCompose = computed(() => form.value.os_family === 'compose')
+const isPinned = computed(() => PINNED_KINDS.includes(form.value.kind))
+const kindOptions = computed(() => {
+  if (isCompose.value) return COMPOSE_KIND_OPTIONS
+  return isFlatcar.value ? FLATCAR_KIND_OPTIONS : KIND_OPTIONS
+})
 
 /** Ubuntu release is only meaningful (and required) for Ubuntu kernel/initrd artifacts. */
 const releaseRequired = computed(
-  () => !isFlatcar.value && (form.value.kind === 'kernel' || form.value.kind === 'initrd'),
+  () =>
+    form.value.os_family === 'ubuntu' &&
+    (form.value.kind === 'kernel' || form.value.kind === 'initrd'),
 )
+
+function pinnedErrors(errors: Record<string, string>): void {
+  if (!SHA256_RE.test(form.value.sha256.trim()))
+    errors.sha256 = 'Enter the file’s SHA-256: 64 hex characters'
+  if (isCompose.value) {
+    const version = validateComposeVersion(form.value.version, true)
+    if (version) errors.version = version
+  }
+}
 
 function flatcarErrors(errors: Record<string, string>): void {
   if (!form.value.release) errors.release = 'Channel is required'
@@ -108,7 +143,8 @@ function flatcarErrors(errors: Record<string, string>): void {
     const version = validateFlatcarVersion(form.value.version)
     if (version) errors.version = version
   }
-  if (!form.value.signature) errors.signature = 'The detached .sig signature file is required'
+  if (!isPinned.value && !form.value.signature)
+    errors.signature = 'The detached .sig signature file is required'
 }
 
 const localErrors = computed<Readonly<Record<string, string>>>(() => {
@@ -116,6 +152,7 @@ const localErrors = computed<Readonly<Record<string, string>>>(() => {
   if (releaseRequired.value && !form.value.ubuntu_release)
     errors.ubuntu_release = 'Ubuntu release is required for kernel and initrd files'
   if (isFlatcar.value) flatcarErrors(errors)
+  if (isPinned.value) pinnedErrors(errors)
   if (!form.value.file) errors.file = 'A file is required'
   return errors
 })
@@ -151,7 +188,7 @@ watch(releaseRequired, (required) => {
 
 // Switching OS family: fall back to a kind the new family offers.
 watch(kindOptions, (options) => {
-  if (!options.some((o) => o.value === form.value.kind)) form.value.kind = 'kernel'
+  if (!options.some((o) => o.value === form.value.kind)) form.value.kind = options[0].value
 })
 
 function close(): void {
@@ -166,7 +203,20 @@ function flatcarValues(file: File): ArtifactFormValues {
     release: form.value.release || 'stable',
     version: form.value.version.trim(),
     file,
-    signature: form.value.signature ?? undefined,
+    ...(isPinned.value
+      ? { sha256: form.value.sha256.trim().toLowerCase() }
+      : { signature: form.value.signature ?? undefined }),
+  }
+}
+
+function composeValues(file: File): ArtifactFormValues {
+  return {
+    os_family: '',
+    kind: 'compose_sysext',
+    ubuntu_release: '',
+    version: form.value.version.trim(),
+    sha256: form.value.sha256.trim().toLowerCase(),
+    file,
   }
 }
 
@@ -174,8 +224,8 @@ function submit(): void {
   submitted.value = true
   const file = form.value.file
   if (!isValid.value || !file) return
-  if (isFlatcar.value) {
-    emit('save', flatcarValues(file))
+  if (isFlatcar.value || isCompose.value) {
+    emit('save', isCompose.value ? composeValues(file) : flatcarValues(file))
     return
   }
   emit('save', {
@@ -252,6 +302,17 @@ defineExpose({ form, submit, localErrors, kindOptions })
               variant="outlined"
             />
           </div>
+          <v-text-field
+            v-if="isCompose"
+            v-model="form.version"
+            class="mb-2"
+            data-testid="field-compose-version"
+            :disabled="saving"
+            :error-messages="fieldErrors('version')"
+            label="Compose version"
+            placeholder="5.8.1"
+            variant="outlined"
+          />
           <v-select
             v-if="releaseRequired"
             v-model="form.ubuntu_release"
@@ -273,8 +334,21 @@ defineExpose({ form, submit, localErrors, kindOptions })
             show-size
             variant="outlined"
           />
+          <v-text-field
+            v-if="isPinned"
+            v-model="form.sha256"
+            class="mt-2"
+            data-testid="field-sha256"
+            :disabled="saving"
+            :error-messages="fieldErrors('sha256')"
+            hint="The published SHA-256 of the file. The upload is rejected if the content or an existing pin differs."
+            label="SHA-256"
+            persistent-hint
+            prepend-icon="mdi-pound"
+            variant="outlined"
+          />
           <v-file-input
-            v-if="isFlatcar"
+            v-if="isFlatcar && !isPinned"
             v-model="form.signature"
             accept=".sig,.asc"
             class="mt-2"

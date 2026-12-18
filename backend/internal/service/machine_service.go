@@ -45,6 +45,8 @@ func toMachineReply(m *biz.Machine) *v1.Machine {
 		InstallNetwork: installNet,
 		CreatedAt:      timestamppb.New(m.CreatedAt), UpdatedAt: timestamppb.New(m.UpdatedAt),
 		ActiveSessionId: m.ActiveSessionID,
+		DataDisk:        m.DataDisk, WindowStartOverride: m.WindowStartOverride,
+		WipeDataNextInstall: m.WipeDataNextInstall,
 	}
 }
 
@@ -139,6 +141,7 @@ func (s *MachineService) CreateMachine(ctx context.Context, req *v1.CreateMachin
 		MAC: req.GetMac(), Name: req.GetName(), Firmware: biz.Firmware(req.GetFirmware()),
 		ProfileID: req.GetProfileId(), ReservationIP: req.GetReservationIp(), Notes: req.GetNotes(),
 		NetworkConfig: network, InstallNetwork: installNetworkFromProto(req.GetInstallNetwork()),
+		DataDisk: req.GetDataDisk(), WindowStartOverride: req.GetWindowStartOverride(),
 	})
 	if err != nil {
 		return nil, mapErr(err)
@@ -171,6 +174,8 @@ func (s *MachineService) UpdateMachine(ctx context.Context, req *v1.UpdateMachin
 		installNet := installNetworkFromProto(req.GetInstallNetwork())
 		up.InstallNetwork = &installNet
 	}
+	up.DataDisk, up.WindowStartOverride, up.WipeDataNextInstall =
+		req.DataDisk, req.WindowStartOverride, req.WipeDataNextInstall
 	m, err := s.machines.Update(ctx, req.GetId(), up)
 	if err != nil {
 		return nil, mapErr(err)

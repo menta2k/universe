@@ -35,6 +35,7 @@ func (s *Server) handleFlatcarIPXE(w http.ResponseWriter, r *http.Request, dec *
 	token, err := s.tokens.Issue(ctx, SeedPayload{
 		SessionID: dec.Session.ID, MachineID: dec.Machine.ID,
 		OSFamily: string(biz.OSFlatcar), FlatcarVersion: version, Purpose: PurposeInstall,
+		DataWipe: dec.Session.DataWipeRequested,
 	})
 	if err != nil {
 		s.fail(w, r, "ipxe", dec.Session.ID, mac, http.StatusInternalServerError, err)
@@ -111,9 +112,14 @@ func (s *Server) renderIgnition(ctx context.Context, token string, p *SeedPayloa
 			return "", err
 		}
 	}
+	pin, err := s.composePin(ctx, dec.Profile)
+	if err != nil {
+		return "", err
+	}
 	return ignition.RenderInstall(ignition.Input{
 		Machine: dec.Machine, Profile: dec.Profile, BootURL: s.externalURL, VerifyURL: s.opts.VerifyURL,
 		Token: token, VerifyToken: p.VerifyToken, FlatcarVersion: p.FlatcarVersion, Debug: s.opts.Debug,
+		DataWipe: p.DataWipe, UpdateServerURL: s.opts.UpdateServerURL, ComposeSHA256: pin,
 	})
 }
 

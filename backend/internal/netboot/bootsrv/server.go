@@ -16,7 +16,7 @@ import (
 // BootUsecase resolves booting machines and finalizes installs (biz layer).
 type BootUsecase interface {
 	BootInfo(ctx context.Context, mac string) (*biz.BootDecision, error)
-	ReportInstall(ctx context.Context, sessionID, status, logTail string) error
+	ReportInstall(ctx context.Context, sessionID string, rep biz.InstallReport) error
 	// MarkInstallStarted starts a Flatcar session's install clock at its
 	// first Ignition fetch (research R14); later calls leave it unchanged.
 	MarkInstallStarted(ctx context.Context, sessionID string) error
@@ -40,6 +40,7 @@ type CredentialMinter interface {
 
 // Server implements the machine-facing boot HTTP endpoints (contracts §3).
 type Server struct {
+	sysext      sysextCache // 003: verified Compose images
 	externalURL string
 	boot        BootUsecase
 	artifacts   ArtifactSource
@@ -81,6 +82,11 @@ type BootOptions struct {
 	VerifyTimeout         time.Duration
 	// Prober checks SSH reachability of a verifying host (nil: TCP dial).
 	Prober Prober
+	// UpdateServerURL is the internal Flatcar update server (003); empty
+	// means none is configured.
+	UpdateServerURL string
+	// Compose serves mirrored Compose sysext images and their pins (003).
+	Compose ComposeSource
 }
 
 func NewServer(
@@ -118,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /boot/ignition/{token}", s.handleIgnition)
 	mux.HandleFunc("GET /boot/flatcar/{version}/{file}", s.handleFlatcarMirror)
 	mux.HandleFunc("POST /boot/verify/{token}", s.handleVerify)
+	mux.HandleFunc("GET /boot/sysext/compose/{version}", s.handleSysext)
 	return mux
 }
 
@@ -384,7 +391,9 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	if len(logTail) > maxLogTail {
 		logTail = logTail[len(logTail)-maxLogTail:] // keep the end: the failure
 	}
-	if err := s.boot.ReportInstall(r.Context(), payload.SessionID, status, logTail); err != nil {
+	rep := biz.InstallReport{Status: status, LogTail: logTail,
+		Reason: r.FormValue("reason"), Found: r.FormValue("found")}
+	if err := s.boot.ReportInstall(r.Context(), payload.SessionID, rep); err != nil {
 		http.Error(w, "report failed", http.StatusInternalServerError)
 		return
 	}

@@ -3,11 +3,13 @@
  * Create / edit profile dialog. An OS family toggle (Ubuntu or Flatcar,
  * fixed once the profile exists) picks the family-specific sections:
  * UbuntuFields (release, system settings, disk, network, packages) or
- * FlatcarFields (channel, version, install disk, firewall, Butane). Name,
- * access, default DNS and the kernel cmdline are shared. Validates locally
+ * FlatcarFields (channel, version, install disk, firewall, Butane) plus
+ * FlatcarLifecycleFields (data disk, updates & maintenance, Compose; fed the
+ * mirrored Compose versions via `composeVersions`). Name, access, default
+ * DNS and the kernel cmdline are shared. Validates locally
  * (utils/profileForm) and renders server-side 422 field errors inline,
- * including indexed keys such as `firewall_allow[1]`; emits the per-family
- * payload for the parent's API call.
+ * including indexed keys such as `firewall_allow[1]` and `compose_stacks[0]`;
+ * emits the per-family payload for the parent's API call.
  */
 import { computed, ref, watch } from 'vue'
 
@@ -17,11 +19,13 @@ import {
   buildProfilePayload,
   emptyForm,
   fromProfile,
+  indexedFieldErrors,
   sshKeyState,
   validateProfileForm,
   type ProfileFormState,
 } from '../utils/profileForm'
 import FlatcarFields from './FlatcarFields.vue'
+import FlatcarLifecycleFields from './FlatcarLifecycleFields.vue'
 import UbuntuFields from './UbuntuFields.vue'
 
 export type ProfileEditorMode = 'create' | 'edit'
@@ -32,6 +36,8 @@ const props = defineProps<{
   initial?: Profile | null
   serverErrors?: Readonly<Record<string, string>>
   saving?: boolean
+  /** Mirrored Compose versions (newest first) for the Compose version select. */
+  composeVersions?: readonly string[]
 }>()
 
 const emit = defineEmits<{
@@ -55,7 +61,15 @@ const OS_OPTIONS: readonly { title: string; subtitle: string; icon: string; valu
 ]
 
 const FLATCAR_FIELDS = ['release', 'flatcar_version', 'install_disk', 'butane_extra'] as const
-const FIREWALL_KEY_RE = /^firewall_allow\[(\d+)\]$/
+const LIFECYCLE_FIELDS = [
+  'data_fs',
+  'update_source',
+  'update_group',
+  'reboot_strategy',
+  'window_start',
+  'window_length',
+  'compose_version',
+] as const
 
 const form = ref<ProfileFormState>(emptyForm())
 const submitted = ref(false)
@@ -80,26 +94,29 @@ function fieldErrors(field: string): readonly string[] {
   return messages
 }
 
-// Indexed firewall errors (local or `firewall_allow[n]` from the server) are
+// Indexed list errors (local or e.g. `firewall_allow[n]` from the server) are
 // shown on the single combobox, prefixed with the offending entry.
-function firewallErrors(): readonly string[] {
-  const keys = new Set([
+function listErrors(field: string, entries: readonly string[]): readonly string[] {
+  const keys = [
     ...Object.keys(submitted.value ? localErrors.value : {}),
     ...Object.keys(props.serverErrors ?? {}),
-  ])
-  const indexed = [...keys].flatMap((key) => {
-    const match = FIREWALL_KEY_RE.exec(key)
-    if (!match) return []
-    const index = Number(match[1])
-    const entry = form.value.flatcar.firewallAllow[index] ?? `entry ${index + 1}`
-    return fieldErrors(key).map((message) => `${entry}: ${message}`)
-  })
-  return [...fieldErrors('firewall_allow'), ...indexed]
+  ]
+  return indexedFieldErrors(field, entries, keys, fieldErrors)
 }
 
 const flatcarErrors = computed<Readonly<Record<string, readonly string[]>>>(() => {
-  const errors: Record<string, readonly string[]> = { firewall_allow: firewallErrors() }
+  const errors: Record<string, readonly string[]> = {
+    firewall_allow: listErrors('firewall_allow', form.value.flatcar.firewallAllow),
+  }
   for (const field of FLATCAR_FIELDS) errors[field] = fieldErrors(field)
+  return errors
+})
+
+const lifecycleErrors = computed<Readonly<Record<string, readonly string[]>>>(() => {
+  const errors: Record<string, readonly string[]> = {
+    compose_stacks: listErrors('compose_stacks', form.value.lifecycle.composeStacks),
+  }
+  for (const field of LIFECYCLE_FIELDS) errors[field] = fieldErrors(field)
   return errors
 })
 
@@ -236,6 +253,13 @@ defineExpose({ form, submit, localErrors })
             <span>{{ isFlatcar ? 'Flatcar' : 'Ubuntu' }}</span>
           </div>
           <FlatcarFields v-if="isFlatcar" v-model="form.flatcar" :errors="flatcarErrors" />
+          <FlatcarLifecycleFields
+            v-if="isFlatcar"
+            v-model="form.lifecycle"
+            :channel="form.flatcar.channel"
+            :compose-versions="composeVersions ?? []"
+            :errors="lifecycleErrors"
+          />
           <UbuntuFields v-else v-model:form="form" :field-errors="fieldErrors" />
 
           <!-- Access (shared) -->

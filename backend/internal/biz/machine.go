@@ -37,10 +37,10 @@ var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Machine is a provisioning target identified by MAC address.
 type Machine struct {
-	ID              string
-	MAC             string
-	Name            string
-	Firmware        Firmware
+	ID            string
+	MAC           string
+	Name          string
+	Firmware      Firmware
 	ProfileID     string
 	ReservationIP string
 	State         ProvisionState
@@ -52,10 +52,15 @@ type Machine struct {
 	// network" for the 2-NIC netboot pattern: the production NIC gets this
 	// static config (the only default route) and the provisioning NIC is taken
 	// down after install. Takes precedence over NetworkConfig.
-	InstallNetwork  InstallNetwork
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	ActiveSessionID string
+	InstallNetwork InstallNetwork
+	// Flatcar lifecycle (003): the data disk (by-id path), a per-machine
+	// maintenance-window start, and the one-shot wipe-on-next-install flag.
+	DataDisk            string
+	WindowStartOverride string
+	WipeDataNextInstall bool
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	ActiveSessionID     string
 }
 
 // InstallNetwork is the structured production-network override for a machine.
@@ -90,6 +95,10 @@ type MachineUpdate struct {
 	// InstallNetwork replaces the production-network override when non-nil; a
 	// zero value (empty Address) clears it.
 	InstallNetwork *InstallNetwork
+	// Flatcar lifecycle (003); nil leaves the field unchanged.
+	DataDisk            *string
+	WindowStartOverride *string
+	WipeDataNextInstall *bool
 }
 
 // MachineFilter narrows List queries.
@@ -152,14 +161,17 @@ func NewMachineUsecase(
 
 // RegisterInput is the validated payload for machine creation.
 type RegisterInput struct {
-	MAC           string
-	Name          string
-	Firmware      Firmware
+	MAC            string
+	Name           string
+	Firmware       Firmware
 	ProfileID      string
 	ReservationIP  string
 	Notes          string
 	NetworkConfig  map[string]any
 	InstallNetwork InstallNetwork
+	// Flatcar lifecycle (003).
+	DataDisk            string
+	WindowStartOverride string
 }
 
 // ValidationError carries per-field messages to the API layer.
@@ -195,6 +207,7 @@ func (in *RegisterInput) validate() error {
 	default:
 		fields["firmware"] = "must be bios, uefi_x64 or unknown"
 	}
+	validateMachineLifecycle(fields, &in.DataDisk, &in.WindowStartOverride)
 	if len(fields) > 0 {
 		return &ValidationError{Fields: fields}
 	}
@@ -224,6 +237,7 @@ func (u *MachineUsecase) Register(ctx context.Context, in RegisterInput) (*Machi
 		ProfileID: in.ProfileID, ReservationIP: in.ReservationIP,
 		State: state, Notes: in.Notes, NetworkConfig: in.NetworkConfig,
 		InstallNetwork: in.InstallNetwork,
+		DataDisk:       in.DataDisk, WindowStartOverride: in.WindowStartOverride,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create machine: %w", err)
@@ -234,6 +248,10 @@ func (u *MachineUsecase) Register(ctx context.Context, in RegisterInput) (*Machi
 // Update applies changes; assigning a profile moves new -> ready.
 func (u *MachineUsecase) Update(ctx context.Context, id string, up MachineUpdate) (*Machine, error) {
 	current, err := u.machines.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	arming, err := checkMachineUpdate(current, &up)
 	if err != nil {
 		return nil, err
 	}
@@ -250,10 +268,34 @@ func (u *MachineUsecase) Update(ctx context.Context, id string, up MachineUpdate
 	if err != nil {
 		return nil, fmt.Errorf("update machine: %w", err)
 	}
+	if arming {
+		u.events.Record(ctx, Event{MachineMAC: m.MAC, Phase: PhaseDataWipeArmed, Outcome: OutcomeOK,
+			Detail: map[string]any{"triggered_by": ActorFrom(ctx), "data_disk": m.DataDisk}})
+	}
 	return m, nil
 }
 
 // Provision arms the machine: validates preconditions and opens a session.
+// openSession opens the provisioning session, which consumes an armed wipe
+// flag in the same transaction (data-model.md), and records the consumption.
+func (u *MachineUsecase) openSession(ctx context.Context, m *Machine, profile *Profile) (*Session, error) {
+	sess, err := u.sessions.Create(ctx, &Session{
+		MachineID: m.ID, ProfileID: profile.ID, ProfileVersion: profile.Version,
+	})
+	if err != nil {
+		if errors.Is(err, ErrSessionConflict) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("open session: %w", err)
+	}
+	if sess.DataWipeRequested {
+		u.events.Record(ctx, Event{SessionID: sess.ID, MachineMAC: m.MAC, Phase: PhaseDataWipeConsumed,
+			Outcome: OutcomeOK, Detail: map[string]any{
+				"triggered_by": ActorFrom(ctx), "session_id": sess.ID, "data_disk": m.DataDisk}})
+	}
+	return sess, nil
+}
+
 func (u *MachineUsecase) Provision(ctx context.Context, machineID string) (*Machine, error) {
 	enabled, err := u.gate.Enabled(ctx)
 	if err != nil {
@@ -274,16 +316,17 @@ func (u *MachineUsecase) Provision(ctx context.Context, machineID string) (*Mach
 	if err != nil {
 		return nil, fmt.Errorf("load profile: %w", err)
 	}
+	if err := checkDataDisk(profile, m); err != nil {
+		return nil, err
+	}
 	if _, err := u.sessions.GetOpenByMachine(ctx, m.ID); err == nil {
 		return nil, ErrSessionConflict
 	} else if !errors.Is(err, ErrEntityNotFound) {
 		return nil, fmt.Errorf("check active session: %w", err)
 	}
-	sess, err := u.sessions.Create(ctx, &Session{
-		MachineID: m.ID, ProfileID: profile.ID, ProfileVersion: profile.Version,
-	})
+	sess, err := u.openSession(ctx, m, profile)
 	if err != nil {
-		return nil, fmt.Errorf("open session: %w", err)
+		return nil, err
 	}
 	installing := StateInstalling
 	updated, err := u.machines.Update(ctx, m.ID, MachineUpdate{State: &installing})

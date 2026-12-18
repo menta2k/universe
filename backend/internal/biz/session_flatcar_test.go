@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func flatcarSetup(t *testing.T) (*SessionUsecase, *MachineUsecase, *fakeSessionR
 }
 
 func allChecks(prod bool) []VerifyCheck {
-	names := []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname"}
+	names := []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname", "update_conf"}
 	if prod {
 		names = append(names, "prod_address")
 	}
@@ -57,7 +58,7 @@ func hasPhase(ev *fakeEventRepo, p Phase) bool {
 
 func TestFlatcarReportOKGoesVerifying(t *testing.T) {
 	uc, _, sessions, machines, ev, armed := flatcarSetup(t)
-	if err := uc.ReportInstall(context.Background(), armed.ActiveSessionID, "ok", ""); err != nil {
+	if err := uc.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "ok", LogTail: ""}); err != nil {
 		t.Fatal(err)
 	}
 	ss, ms, sess := states(t, sessions, machines, armed.ActiveSessionID, armed.ID)
@@ -90,7 +91,7 @@ func TestFlatcarReportVerify(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			uc, _, sessions, machines, ev, armed := flatcarSetup(t)
-			_ = uc.ReportInstall(ctx, armed.ActiveSessionID, "ok", "")
+			_ = uc.ReportInstall(ctx, armed.ActiveSessionID, InstallReport{Status: "ok", LogTail: ""})
 			err := uc.ReportVerify(ctx, armed.ActiveSessionID, tc.checks, tc.probe)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
@@ -120,7 +121,7 @@ func TestFlatcarReportVerifyNotVerifying(t *testing.T) {
 func TestUbuntuReportStillCompletes(t *testing.T) {
 	uc, machineUC, sessions, machines := newSessionUC(t)
 	armed := armMachine(t, machineUC)
-	_ = uc.ReportInstall(context.Background(), armed.ActiveSessionID, "ok", "")
+	_ = uc.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "ok", LogTail: ""})
 	if ss, ms, _ := states(t, sessions, machines, armed.ActiveSessionID, armed.ID); ss != SessionCompleted || ms != StateInstalled {
 		t.Errorf("ubuntu: session=%s machine=%s", ss, ms)
 	}
@@ -128,7 +129,7 @@ func TestUbuntuReportStillCompletes(t *testing.T) {
 
 func TestCancelVerifyingSession(t *testing.T) {
 	uc, machineUC, sessions, _, _, armed := flatcarSetup(t)
-	_ = uc.ReportInstall(context.Background(), armed.ActiveSessionID, "ok", "")
+	_ = uc.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "ok", LogTail: ""})
 	if _, err := machineUC.Provision(context.Background(), armed.ID); !errors.Is(err, ErrSessionConflict) {
 		t.Errorf("provision while verifying: err = %v, want conflict", err)
 	}
@@ -187,5 +188,30 @@ func TestSweeperFlatcarTimeouts(t *testing.T) {
 				t.Errorf("reason = %v, want %s", got.Evidence["reason"], tc.reason)
 			}
 		})
+	}
+}
+
+func TestRequiredChecksByProfile(t *testing.T) {
+	base := "ssh_listening,firewall_active,networkd_active,root_disk,hostname"
+	m := &Machine{}
+	prod := &Machine{InstallNetwork: InstallNetwork{Address: "10.0.0.10/24"}}
+	cases := []struct {
+		name string
+		p    *Profile
+		m    *Machine
+		want string
+	}{
+		{"no profile", nil, m, base},
+		{"ubuntu", &Profile{OSFamily: OSUbuntu}, prod, base + ",prod_address"},
+		{"flatcar", &Profile{OSFamily: OSFlatcar}, m, base + ",update_conf"},
+		{"flatcar data disk", &Profile{OSFamily: OSFlatcar, DataDiskEnabled: true}, m,
+			base + ",update_conf,data_disk_mounted,docker_on_data_disk"},
+		{"flatcar compose", &Profile{OSFamily: OSFlatcar, ComposeVersion: "5.8.1"}, prod,
+			base + ",prod_address,update_conf,compose_available"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(requiredChecks(c.p, c.m), ","); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }

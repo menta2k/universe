@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/menta2k/universe/backend/internal/biz"
 )
@@ -21,14 +22,14 @@ func NewSessionRepo(d *Data) *SessionRepo { return &SessionRepo{data: d} }
 
 const sessionCols = `id, machine_id, profile_id, profile_version, state,
 	started_at, coalesce(ended_at, 'epoch'::timestamptz), coalesce(failure_phase,''), evidence,
-	install_started_at, verifying_since`
+	install_started_at, verifying_since, data_wipe_requested`
 
 func scanSession(row pgx.Row) (*biz.Session, error) {
 	var s biz.Session
 	var evidence []byte
 	err := row.Scan(&s.ID, &s.MachineID, &s.ProfileID, &s.ProfileVersion,
 		&s.State, &s.StartedAt, &s.EndedAt, &s.FailurePhase, &evidence,
-		&s.InstallStartedAt, &s.VerifyingSince)
+		&s.InstallStartedAt, &s.VerifyingSince, &s.DataWipeRequested)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}
@@ -43,13 +44,46 @@ func scanSession(row pgx.Row) (*biz.Session, error) {
 	return &s, nil
 }
 
+// Create opens a session. In one transaction it locks the machine row,
+// copies the machine's one-shot wipe flag into data_wipe_requested and resets
+// the flag (003, research R3), so a wipe is consumed exactly once even under
+// concurrent provisioning. A second open session violates
+// one_active_session_per_machine and maps to ErrSessionConflict.
 func (r *SessionRepo) Create(ctx context.Context, s *biz.Session) (*biz.Session, error) {
-	created, err := scanSession(r.data.Pool.QueryRow(ctx,
-		`INSERT INTO provisioning_sessions (machine_id, profile_id, profile_version)
-		 VALUES ($1, $2, $3) RETURNING `+sessionCols,
-		s.MachineID, s.ProfileID, s.ProfileVersion))
+	tx, err := r.data.Pool.Begin(ctx)
 	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var wipe bool
+	if err := tx.QueryRow(ctx,
+		`SELECT wipe_data_next_install FROM machines WHERE id = $1 FOR UPDATE`,
+		s.MachineID).Scan(&wipe); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, biz.ErrEntityNotFound
+		}
+		return nil, fmt.Errorf("lock machine: %w", err)
+	}
+	created, err := scanSession(tx.QueryRow(ctx,
+		`INSERT INTO provisioning_sessions (machine_id, profile_id, profile_version, data_wipe_requested)
+		 VALUES ($1, $2, $3, $4) RETURNING `+sessionCols,
+		s.MachineID, s.ProfileID, s.ProfileVersion, wipe))
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, biz.ErrSessionConflict
+		}
 		return nil, fmt.Errorf("create session: %w", err)
+	}
+	if wipe {
+		if _, err := tx.Exec(ctx,
+			`UPDATE machines SET wipe_data_next_install = false, updated_at = now() WHERE id = $1`,
+			s.MachineID); err != nil {
+			return nil, fmt.Errorf("consume wipe flag: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit session: %w", err)
 	}
 	return created, nil
 }

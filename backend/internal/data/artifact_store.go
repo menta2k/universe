@@ -76,6 +76,11 @@ func (s *ArtifactStore) Save(ctx context.Context, meta *biz.Artifact, content io
 	if err != nil {
 		return nil, err
 	}
+	// An expected hash (a media pin or a declared upload hash) is checked
+	// before anything is recorded or installed.
+	if meta.SHA256 != "" && meta.SHA256 != sum {
+		return nil, biz.ErrPinMismatch
+	}
 
 	saved, err := scanArtifact(s.data.Pool.QueryRow(ctx,
 		`INSERT INTO boot_artifacts (kind, os_family, release, version, filename, path, size_bytes, sha256, uploaded_by)
@@ -88,7 +93,7 @@ func (s *ArtifactStore) Save(ctx context.Context, meta *biz.Artifact, content io
 		       updated_at = now()
 		 RETURNING `+artifactCols,
 		string(meta.Kind), string(family(meta)), releaseOf(meta), meta.Version, meta.Filename, path,
-		n, sum, meta.UploadedBy))
+		n, sum, operatorID(meta.UploadedBy)))
 	if err != nil {
 		return nil, fmt.Errorf("record artifact: %w", err)
 	}
@@ -96,6 +101,17 @@ func (s *ArtifactStore) Save(ctx context.Context, meta *biz.Artifact, content io
 		return nil, fmt.Errorf("install artifact: %w", err)
 	}
 	return saved, nil
+}
+
+// uuidRe matches an operator id; fetches triggered by "startup" or "api"
+// record no uploader rather than failing the uuid cast.
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func operatorID(by string) string {
+	if uuidRe.MatchString(by) {
+		return by
+	}
+	return ""
 }
 
 // writeTemp streams content (size-capped) into a temp file in the root and
@@ -309,4 +325,23 @@ func (s *ArtifactStore) List(ctx context.Context, page, pageSize int) ([]*biz.Ar
 		out = append(out, a)
 	}
 	return out, total, rows.Err()
+}
+
+// GetByKindVersion returns the newest artifact of kind for version: the
+// update payload (flatcar_update) or a Compose sysext (compose_sysext).
+func (s *ArtifactStore) GetByKindVersion(ctx context.Context, kind biz.ArtifactKind, version string) (*biz.Artifact, error) {
+	return scanArtifact(s.data.Pool.QueryRow(ctx,
+		`SELECT `+artifactCols+` FROM boot_artifacts
+		 WHERE kind = $1::artifact_kind AND version = $2
+		 ORDER BY updated_at DESC LIMIT 1`, string(kind), version))
+}
+
+// ComposeReferenced reports whether any profile uses Compose version.
+func (s *ArtifactStore) ComposeReferenced(ctx context.Context, version string) (bool, error) {
+	var used bool
+	if err := s.data.Pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM profiles WHERE compose_version = $1)`, version).Scan(&used); err != nil {
+		return false, fmt.Errorf("check compose references: %w", err)
+	}
+	return used, nil
 }

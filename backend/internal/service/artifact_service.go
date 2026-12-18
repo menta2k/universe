@@ -39,6 +39,10 @@ func mapArtifactErr(err error) error {
 	if errors.Is(err, biz.ErrSignatureInvalid) {
 		return server.ErrSignatureInvalid(err.Error())
 	}
+	if errors.Is(err, biz.ErrPinMismatch) {
+		// Pinned media reuse the SIGNATURE_INVALID reason (contracts).
+		return server.ErrSignatureInvalid(err.Error())
+	}
 	if errors.Is(err, biz.ErrUpstreamUnavailable) {
 		return server.ErrUpstreamUnavailable(err.Error())
 	}
@@ -142,6 +146,10 @@ func (s *ArtifactService) UploadHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = file.Close() }()
 
+	if isPinnedKind(r.FormValue("kind")) {
+		s.uploadPinned(w, r, file)
+		return
+	}
 	if r.FormValue("os_family") == string(biz.OSFlatcar) {
 		s.uploadFlatcar(w, r, file)
 		return

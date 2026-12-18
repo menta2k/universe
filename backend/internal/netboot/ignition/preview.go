@@ -28,6 +28,10 @@ type PreviewInput struct {
 	BootURL        string
 	VerifyURL      string
 	FlatcarVersion string
+	// 003: the configured internal update server, and the pinned hash of the
+	// profile's Compose version ("" when it is not mirrored).
+	UpdateServerURL string
+	ComposeSHA256   string
 }
 
 // PreviewResult is the redacted install config, the kernel command line and
@@ -56,7 +60,9 @@ func Preview(in PreviewInput) (PreviewResult, error) {
 	render := Input{
 		Machine: machine, Profile: &profile, BootURL: orDefault(in.BootURL), VerifyURL: in.VerifyURL,
 		Token: previewToken, VerifyToken: previewVerifyToken, FlatcarVersion: in.FlatcarVersion,
+		UpdateServerURL: in.UpdateServerURL, ComposeSHA256: in.ComposeSHA256,
 	}
+	warnings = append(warnings, previewLifecycle(&render, in.Machine != nil)...)
 	if render.FlatcarVersion == "" {
 		render.FlatcarVersion = previewVersion
 	}
@@ -91,6 +97,8 @@ func previewMachine(in PreviewInput) (*biz.Machine, []string) {
 	if in.Machine == nil {
 		return &biz.Machine{ID: "preview", MAC: "52:54:00:00:00:01", Name: "preview-host"}, nil
 	}
+	m := *in.Machine // previewLifecycle may substitute placeholders
+	in.Machine = &m
 	var w []string
 	n := in.Machine.InstallNetwork
 	if n.Address == "" {

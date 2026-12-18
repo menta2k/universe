@@ -24,6 +24,32 @@ type ProfileService struct {
 	versions  biz.FlatcarVersionSource
 	bootURL   string
 	verifyURL string
+	// 003: the internal update server and the Compose pin lookup.
+	updateURL   string
+	composePins ComposePins
+}
+
+// ComposePins looks up the pinned hash of a Compose version.
+type ComposePins interface {
+	ComposePin(ctx context.Context, version string) (string, error)
+}
+
+// WithLifecyclePreview supplies the 003 preview context.
+func (s *ProfileService) WithLifecyclePreview(updateURL string, pins ComposePins) *ProfileService {
+	s.updateURL, s.composePins = updateURL, pins
+	return s
+}
+
+// composePin returns p's pinned Compose hash, or "" (the preview warns).
+func (s *ProfileService) composePin(ctx context.Context, p *biz.Profile) string {
+	if p.ComposeVersion == "" || s.composePins == nil {
+		return ""
+	}
+	pin, err := s.composePins.ComposePin(ctx, p.ComposeVersion)
+	if err != nil {
+		return ""
+	}
+	return pin
 }
 
 func NewProfileService(profiles *biz.ProfileUsecase, machines *biz.MachineUsecase) *ProfileService {
@@ -67,6 +93,11 @@ func toProfileReply(p *biz.Profile) *v1.Profile {
 		DefaultDns: p.DefaultDNS,
 		CreatedAt:  timestamppb.New(p.CreatedAt), UpdatedAt: timestamppb.New(p.UpdatedAt),
 		AssignedMachines: p.AssignedMachines,
+		// 003 lifecycle (empty for ubuntu).
+		UpdateSource: string(p.UpdateSource), UpdateGroup: p.UpdateGroup,
+		RebootStrategy: string(p.RebootStrategy), WindowStart: p.WindowStart, WindowLength: p.WindowLength,
+		DataDiskEnabled: p.DataDiskEnabled, DataFs: string(p.DataFS),
+		ComposeVersion: p.ComposeVersion, ComposeStacks: p.ComposeStacks,
 	}
 }
 
@@ -84,7 +115,12 @@ func parseInput(in *v1.ProfileInput) (biz.ProfileInput, error) {
 		Locale: in.GetLocale(), Timezone: in.GetTimezone(),
 		InstallUsername: in.GetInstallUsername(),
 		Password:        in.GetPassword(), ClearPassword: in.GetClearPassword(),
-		DefaultDNS: in.GetDefaultDns(),
+		DefaultDNS:   in.GetDefaultDns(),
+		UpdateSource: biz.UpdateSource(in.GetUpdateSource()), UpdateGroup: in.GetUpdateGroup(),
+		RebootStrategy: biz.RebootStrategy(in.GetRebootStrategy()),
+		WindowStart:    in.GetWindowStart(), WindowLength: in.GetWindowLength(),
+		DataDiskEnabled: in.GetDataDiskEnabled(), DataFS: biz.DataFS(in.GetDataFs()),
+		ComposeVersion: in.GetComposeVersion(), ComposeStacks: in.GetComposeStacks(),
 	}
 	if s := in.GetStorageLayout(); s != "" {
 		if err := json.Unmarshal([]byte(s), &out.StorageLayout); err != nil {
@@ -195,6 +231,7 @@ func (s *ProfileService) previewFlatcar(ctx context.Context, machine *biz.Machin
 	}
 	res, err := ignition.Preview(ignition.PreviewInput{
 		Machine: machine, Profile: p, BootURL: s.bootURL, VerifyURL: s.verifyURL, FlatcarVersion: version,
+		UpdateServerURL: s.updateURL, ComposeSHA256: s.composePin(ctx, p),
 	})
 	if err != nil {
 		return nil, server.ErrValidation("profile does not render to a valid document",

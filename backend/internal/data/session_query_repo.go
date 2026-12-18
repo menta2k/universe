@@ -21,13 +21,13 @@ func NewSessionQueryRepo(d *Data) *SessionQueryRepo { return &SessionQueryRepo{d
 
 const sessionViewCols = `s.id, s.machine_id, s.profile_id, s.profile_version, s.state,
 	s.started_at, coalesce(s.ended_at,'epoch'::timestamptz), coalesce(s.failure_phase,''),
-	s.evidence, m.name, m.mac::text`
+	s.evidence, s.data_wipe_requested, m.name, m.mac::text`
 
 func scanSessionView(row pgx.Row) (*biz.SessionView, error) {
 	var v biz.SessionView
 	var evidence []byte
 	err := row.Scan(&v.ID, &v.MachineID, &v.ProfileID, &v.ProfileVersion, &v.State,
-		&v.StartedAt, &v.EndedAt, &v.FailurePhase, &evidence, &v.MachineName, &v.MachineMAC)
+		&v.StartedAt, &v.EndedAt, &v.FailurePhase, &evidence, &v.DataWipeRequested, &v.MachineName, &v.MachineMAC)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}

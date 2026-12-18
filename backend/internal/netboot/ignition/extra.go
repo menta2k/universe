@@ -19,7 +19,7 @@ const MaxExtraBytes = 64 << 10
 // Paths and units netbootd manages on the installed host; an extra snippet
 // may not touch them (research R10).
 var (
-	reservedFiles      = []string{"/etc/hostname", "/etc/ssh/sshd_config", "/var/lib/nftables/rules-save"}
+	reservedFiles = []string{"/etc/hostname", "/etc/ssh/sshd_config", "/var/lib/nftables/rules-save", "/etc/fstab"}
 	// Whole trees: hardening (sshd, nftables), networkd (lexical order decides
 	// which .network wins), netbootd state, and unit/drop-in files that could
 	// override reserved units behind Ignition's systemd section.
@@ -27,9 +27,22 @@ var (
 		"/etc/systemd/network/", "/etc/netbootd/", "/opt/netbootd/", "/var/lib/netbootd/", "/var/lib/nftables/",
 		"/etc/ssh/", "/etc/systemd/system/netbootd-", "/etc/systemd/system/nftables.service",
 		"/etc/systemd/system/sshd.", "/etc/systemd/system/sshd@",
+		// 003 (research R9): updates, extensions, the data disk and the
+		// container runtime that lives on it.
+		"/etc/flatcar/", "/etc/extensions/", "/opt/extensions/", "/etc/sysupdate.", "/etc/sysupdate.d/",
+		// every other systemd-sysext search directory: an image there could
+		// shadow the pinned Compose binaries.
+		"/var/lib/extensions/", "/run/extensions/", "/usr/local/lib/extensions/",
+		"/etc/docker/", "/etc/containerd/",
+		"/var/mnt/data", "/var/lib/docker", "/var/lib/containerd", "/var/lib/apps",
+		"/etc/systemd/system/docker.service", "/etc/systemd/system/containerd.service",
+		"/etc/systemd/system/locksmithd.service", "/etc/systemd/system/update-engine.service",
+		"/etc/systemd/system/systemd-sysupdate", "/etc/systemd/system/systemd-sysext.service",
+		"/etc/systemd/system/var-",
 	}
-	reservedUnits      = []string{"nftables.service"}
-	reservedUnitPrefix = []string{"netbootd-", "sshd.", "sshd@"}
+	reservedUnits = []string{"nftables.service", "docker.service", "containerd.service",
+		"locksmithd.service", "update-engine.service", "systemd-sysext.service"}
+	reservedUnitPrefix = []string{"netbootd-", "sshd.", "sshd@", "systemd-sysupdate", "var-"}
 )
 
 // ExtraValidator adapts ValidateExtra to biz.ButaneValidator.
@@ -114,6 +127,11 @@ func extraConflicts(cfg types.Config, installUser string) error {
 			errs = append(errs, fmt.Errorf("path %s is managed by netbootd", p))
 		}
 	}
+	for _, l := range cfg.Storage.Links {
+		if l.Target != nil && reservedTarget(l.Path, *l.Target) {
+			errs = append(errs, fmt.Errorf("link %s -> %s leads into paths managed by netbootd", l.Path, *l.Target))
+		}
+	}
 	for _, u := range cfg.Systemd.Units {
 		if reservedUnit(u.Name) {
 			errs = append(errs, fmt.Errorf("unit %s is managed by netbootd", u.Name))
@@ -131,6 +149,25 @@ func reservedPath(p string) bool {
 	}
 	for _, r := range reservedPrefixes {
 		if strings.HasPrefix(p, r) || p+"/" == r {
+			return true
+		}
+	}
+	return false
+}
+
+// reservedTarget reports whether a link at linkPath to target lands on a
+// reserved path or on a directory above one (a later file could then be
+// written through the link).
+func reservedTarget(linkPath, target string) bool {
+	if !path.IsAbs(target) {
+		target = path.Join(path.Dir(linkPath), target)
+	}
+	t := path.Clean(target)
+	if reservedPath(t) {
+		return true
+	}
+	for _, r := range append(append([]string{}, reservedFiles...), reservedPrefixes...) {
+		if t == "/" || strings.HasPrefix(r, t+"/") {
 			return true
 		}
 	}

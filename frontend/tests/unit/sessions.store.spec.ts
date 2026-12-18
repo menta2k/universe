@@ -138,8 +138,22 @@ describe('stores/sessions', () => {
     expect(store.timeline).toHaveLength(1)
     expect(store.timeline[0].detail).toEqual({ iface: 'eth0' })
     expect(store.evidence).toEqual({ last_error: 'disk full' })
+    expect(store.current?.data_wipe_requested).toBe(false)
     const [url] = fetchMock.mock.calls[0] as [string]
     expect(url).toBe(`/api/v1/sessions/${session.id}`)
+  })
+
+  it('fetchSession carries data_wipe_requested', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: { session: { ...session, data_wipe_requested: true }, timeline: [], evidence: '' },
+        error: null,
+      }),
+    )
+    const store = useSessionsStore()
+    await store.fetchSession(session.id)
+    expect(store.current?.data_wipe_requested).toBe(true)
   })
 
   it('fetchSession keeps the verifying state and verify_report check details', async () => {

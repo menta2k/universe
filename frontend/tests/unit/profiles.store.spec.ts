@@ -270,6 +270,15 @@ describe('stores/profiles (flatcar)', () => {
     install_username: '',
     default_dns: [],
     kernel_cmdline_extra: '',
+    update_source: '',
+    update_group: '',
+    reboot_strategy: 'reboot',
+    window_start: '',
+    window_length: '',
+    data_disk_enabled: false,
+    data_fs: 'ext4',
+    compose_version: '',
+    compose_stacks: [],
   }
 
   beforeEach(() => {
@@ -294,6 +303,72 @@ describe('stores/profiles (flatcar)', () => {
     expect(profile.install_disk).toBe('/dev/disk/by-id/nvme-a')
     expect(profile.firewall_allow).toEqual(['tcp/6443', 'udp/30000-32767'])
     expect(profile.butane_extra).toContain('variant: flatcar')
+  })
+
+  it('normalises the lifecycle fields, filling in the server defaults', async () => {
+    fetchMock.mockResolvedValueOnce(
+      listResponse([
+        wireFlatcar,
+        {
+          ...wireFlatcar,
+          id: 'p-2',
+          update_source: 'public',
+          update_group: 'canary',
+          reboot_strategy: 'off',
+          window_start: 'Sun 03:00',
+          window_length: '2h',
+          data_disk_enabled: true,
+          data_fs: 'xfs',
+          compose_version: '5.8.1',
+          compose_stacks: ['web'],
+        },
+      ]),
+    )
+    const store = useProfilesStore()
+    await store.fetchProfiles()
+
+    expect(store.profiles[0]).toMatchObject({
+      update_source: '',
+      update_group: '',
+      reboot_strategy: 'reboot',
+      window_start: '',
+      window_length: '',
+      data_disk_enabled: false,
+      data_fs: 'ext4',
+      compose_version: '',
+      compose_stacks: [],
+    })
+    expect(store.profiles[1]).toMatchObject({
+      update_source: 'public',
+      update_group: 'canary',
+      reboot_strategy: 'off',
+      window_start: 'Sun 03:00',
+      window_length: '2h',
+      data_disk_enabled: true,
+      data_fs: 'xfs',
+      compose_version: '5.8.1',
+      compose_stacks: ['web'],
+    })
+  })
+
+  it('passes indexed compose_stacks errors through', async () => {
+    const details = { 'compose_stacks[1]': 'duplicate', compose_version: 'not mirrored' }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          data: null,
+          error: { reason: 'VALIDATION_FAILED', message: 'invalid profile', details },
+        },
+        422,
+      ),
+    )
+    const store = useProfilesStore()
+    const failure = await store
+      .createProfile({ ...flatcarInput, compose_version: '9.9.9', compose_stacks: ['a', 'a'] })
+      .then(() => null)
+      .catch((e: unknown) => e)
+    expect((failure as { details?: Record<string, string> }).details).toEqual(details)
   })
 
   it('treats a legacy profile without os_family as ubuntu with its ubuntu_release', async () => {

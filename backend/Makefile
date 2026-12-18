@@ -9,8 +9,14 @@ proto: ## generate API code from proto definitions
 	buf generate
 
 .PHONY: lint
-lint:
+lint: check-nebraska-recipe
 	golangci-lint run ./...
+
+.PHONY: check-nebraska-recipe
+# Guards deploy/nebraska (constitution IV): auth required, no default secrets,
+# Postgres unpublished.
+check-nebraska-recipe:
+	../deploy/nebraska/check-recipe.test.sh
 
 .PHONY: build
 build:

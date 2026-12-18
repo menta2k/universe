@@ -47,6 +47,7 @@ type app struct {
 	dhcpConfig *biz.DhcpConfigUsecase
 	bootFiles  *bootfiles.Fetcher
 	flatcar    *bootfiles.FlatcarFetcher
+	compose    *bootfiles.ComposeFetcher
 
 	// NFS-root mode (low-memory netboot): loop-mount each release ISO under
 	// nfsDir/<release> and export nfsDir over NFSv3.
@@ -93,12 +94,18 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		return nil, nil, fmt.Errorf("flatcar signing key: %w", err)
 	}
 	artifacts.EnableFlatcarUploads(bootfiles.NewVerifier(flatcarKeyring), events)
-	flatcarFetcher, err := newFlatcarFetcher(cfg, artifactStore, flatcarKeyring, events, log)
+	pins := data.NewMediaPinRepo(d)
+	flatcarFetcher, err := newFlatcarFetcher(cfg, artifactStore, pins, flatcarKeyring, events, log)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	artifacts.EnableFlatcarFetch(flatcarFetcher)
+	composeMedia, composeFetcher, err := wireLifecycle(cfg, artifactStore, pins, artifacts, profiles, events, log)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	bootFileFetcher := bootfiles.New(artifactStore, bootFilesConfig(cfg), log)
 	sessionQuery := biz.NewSessionQueryUsecase(data.NewSessionQueryRepo(d))
 	sweeper := biz.NewSessionSweeper(sessionRepo, machineRepo,
@@ -127,7 +134,8 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
 	profileSvc := service.NewProfileService(profiles, machines).
-		WithFlatcarPreview(artifactStore, cfg.Server.ExternalBootURL, cfg.Boot.VerifyURL)
+		WithFlatcarPreview(artifactStore, cfg.Server.ExternalBootURL, cfg.Boot.VerifyURL).
+		WithLifecyclePreview(cfg.BootFiles.Flatcar.UpdateServerURL, composeMedia)
 	artifactSvc := service.NewArtifactService(artifacts, cfg.Artifacts.MaxUploadBytes)
 	dhcpSvc := service.NewDhcpService(dhcpConfig)
 	sessionSvc := service.NewSessionService(sessionQuery)
@@ -170,23 +178,13 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	}
 
 	bootSrv := bootsrv.NewServer(cfg.Server.ExternalBootURL, bootFacade, artifactStore,
-		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootsrv.BootOptions{
-			ServeISO:      cfg.BootFiles.ServeISO,
-			NFSRoot:       cfg.BootFiles.NFSRoot,
-			NFSServerIP:   hostIP(cfg.Server.ExternalBootURL),
-			NFSExportRoot: nfsExportRoot,
-			Debug:         cfg.Boot.Debug,
-			VerifyURL:     cfg.Boot.VerifyURL,
-			VerifyTimeout: cfg.Boot.VerifyTimeout.Duration(),
-
-			FlatcarInstallTimeout: cfg.Boot.FlatcarInstallTimeout.Duration(),
-		})
+		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootOptions(cfg, nfsExportRoot, composeMedia))
 
 	return &app{
 		cfg: cfg, log: log,
 		httpSrv: httpSrv, grpcSrv: grpcSrv, tftpSrv: tftpSrv, bootSrv: bootSrv,
 		dhcpCtl: dhcpCtl, sweeper: sweeper, streamer: streamer, dhcpConfig: dhcpConfig,
-		bootFiles: bootFileFetcher, flatcar: flatcarFetcher,
+		bootFiles: bootFileFetcher, flatcar: flatcarFetcher, compose: composeFetcher,
 		nfsSrv: nfsSrv, artifacts: artifactStore, nfsDir: nfsDir,
 		nfsReleases: configuredReleases(cfg),
 	}, cleanup, nil
@@ -283,13 +281,7 @@ func (a *app) start(ctx context.Context, g *errgroup.Group) {
 		return a.sweeper.Run(ctx)
 	})
 
-	// Flatcar auto-fetch: best-effort, like the Ubuntu fetcher (T064).
-	if a.cfg.BootFiles.Flatcar.AutoFetch {
-		g.Go(func() error {
-			a.ensureFlatcar(ctx)
-			return nil
-		})
-	}
+	a.startMediaAutoFetch(ctx, g)
 
 	// Auto-fetch missing kernel/initrd boot files once at startup (background,
 	// non-blocking; cached artifacts persist so subsequent starts are no-ops).
@@ -396,15 +388,16 @@ func startKratos(ctx context.Context, g *errgroup.Group, log *slog.Logger, name 
 
 // newFlatcarFetcher builds the Flatcar fetcher; downloads land in a temp dir
 // under the artifact root so stored files never cross filesystems.
-func newFlatcarFetcher(cfg *conf.Config, store *data.ArtifactStore, keyring openpgp.EntityList,
-	events *biz.EventRecorder, log *slog.Logger,
+func newFlatcarFetcher(cfg *conf.Config, store *data.ArtifactStore, pins *data.MediaPinRepo,
+	keyring openpgp.EntityList, events *biz.EventRecorder, log *slog.Logger,
 ) (*bootfiles.FlatcarFetcher, error) {
 	tmp := filepath.Join(cfg.Artifacts.Root, ".flatcar-tmp")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return nil, fmt.Errorf("flatcar temp dir: %w", err)
 	}
 	f, err := bootfiles.NewFlatcarFetcher(store, bootfiles.NewVerifier(keyring), events,
-		bootfiles.FlatcarFetchConfig{BaseURL: cfg.BootFiles.Flatcar.BaseURL, TempDir: tmp}, log)
+		bootfiles.FlatcarFetchConfig{BaseURL: cfg.BootFiles.Flatcar.BaseURL, TempDir: tmp,
+			Updates: updatePayloads(cfg, store, pins)}, log)
 	if err != nil {
 		return nil, fmt.Errorf("flatcar fetcher: %w", err)
 	}

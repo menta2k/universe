@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"time"
 )
 
@@ -37,6 +38,9 @@ type Session struct {
 	InstallStartedAt *time.Time
 	// VerifyingSince is set when a Flatcar install report is ok (R12).
 	VerifyingSince *time.Time
+	// DataWipeRequested is the machine's wipe flag, consumed when this
+	// session opened (003): only this session may wipe the data disk.
+	DataWipeRequested bool
 }
 
 type SessionRepo interface {
@@ -96,7 +100,54 @@ func (u *SessionUsecase) needsVerify(ctx context.Context, sess *Session, ok bool
 	return p.OSFamily == OSFlatcar, nil
 }
 
-func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID, status, logTail string) error {
+// InstallReport is the installer callback form. Reason and Found are set by
+// the Flatcar data-disk preflight (003) and stored sanitised.
+type InstallReport struct {
+	Status  string
+	LogTail string
+	Reason  string
+	Found   string
+}
+
+var (
+	reportReasonRe  = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	reportFoundDrop = regexp.MustCompile(`[^A-Za-z0-9 ._:=/-]`)
+)
+
+// maxReportFound caps the preflight's description of a foreign disk.
+const maxReportFound = 200
+
+// sanitized returns the report with Reason dropped unless it is a plain
+// token, and Found reduced to safe characters and capped (contracts §2).
+func (r InstallReport) sanitized() InstallReport {
+	if !reportReasonRe.MatchString(r.Reason) {
+		r.Reason = ""
+	}
+	r.Found = reportFoundDrop.ReplaceAllString(r.Found, "_")
+	if len(r.Found) > maxReportFound {
+		r.Found = r.Found[:maxReportFound]
+	}
+	return r
+}
+
+// evidence returns the session evidence and the install_report event
+// detail of a (sanitised) report.
+func (r InstallReport) evidence() (evidence, detail map[string]any) {
+	evidence = map[string]any{"report_status": r.Status}
+	if r.LogTail != "" {
+		evidence["log_tail"] = r.LogTail
+	}
+	detail = map[string]any{"status": r.Status}
+	if r.Reason != "" {
+		evidence["reason"], detail["reason"] = r.Reason, r.Reason
+		evidence["found"], detail["found"] = r.Found, r.Found
+	}
+	return evidence, detail
+}
+
+func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID string, rep InstallReport) error {
+	rep = rep.sanitized()
+	status := rep.Status
 	sess, err := u.sessions.GetByID(ctx, sessionID)
 	if err != nil {
 		return err
@@ -116,10 +167,7 @@ func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID, status, l
 	if !ok {
 		target, machineState, phase = SessionFailed, StateFailed, PhaseSessionFailed
 	}
-	evidence := map[string]any{"report_status": status}
-	if logTail != "" {
-		evidence["log_tail"] = logTail
-	}
+	evidence, detail := rep.evidence()
 	failurePhase := ""
 	if !ok {
 		failurePhase = string(PhaseInstallReport)
@@ -136,7 +184,7 @@ func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID, status, l
 	}
 	u.events.Record(ctx, Event{
 		SessionID: sess.ID, MachineMAC: m.MAC, Phase: PhaseInstallReport, Outcome: outcome,
-		Detail: map[string]any{"status": status},
+		Detail: detail,
 	})
 	u.events.Record(ctx, Event{
 		SessionID: sess.ID, MachineMAC: m.MAC, Phase: phase, Outcome: OutcomeOK,
@@ -184,11 +232,22 @@ var ErrVerifyMalformed = errors.New("verify report is missing required checks")
 // maxVerifyChecks bounds the checks accepted in one report.
 const maxVerifyChecks = 32
 
-// requiredChecks lists the checks a host must report (contracts §3.6).
-func requiredChecks(m *Machine) []string {
+// requiredChecks lists the checks a host must report (contracts §3.6, and
+// 003 data-model "Required verify checks"). p may be nil (profile deleted).
+func requiredChecks(p *Profile, m *Machine) []string {
 	req := []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname"}
 	if m.InstallNetwork.Address != "" {
 		req = append(req, "prod_address")
+	}
+	if p == nil || p.OSFamily != OSFlatcar {
+		return req
+	}
+	req = append(req, "update_conf")
+	if p.DataDiskEnabled {
+		req = append(req, "data_disk_mounted", "docker_on_data_disk")
+	}
+	if p.ComposeVersion != "" {
+		req = append(req, "compose_available")
 	}
 	return req
 }
@@ -208,8 +267,12 @@ func (u *SessionUsecase) ReportVerify(ctx context.Context, sessionID string, che
 	if err != nil {
 		return fmt.Errorf("load machine: %w", err)
 	}
+	profile, err := u.profiles.GetByID(ctx, sess.ProfileID)
+	if err != nil && !errors.Is(err, ErrEntityNotFound) {
+		return fmt.Errorf("load profile: %w", err)
+	}
 	evidence := map[string]any{"verify_checks": checks, "ssh_probe": probe}
-	failed, missing := evaluateChecks(m, checks)
+	failed, missing := evaluateChecks(profile, m, checks)
 	outcome := OutcomeOK
 	switch {
 	case len(missing) > 0 || len(checks) > maxVerifyChecks:
@@ -234,7 +297,7 @@ func (u *SessionUsecase) ReportVerify(ctx context.Context, sessionID string, che
 }
 
 // evaluateChecks returns the failed and the missing required check names.
-func evaluateChecks(m *Machine, checks []VerifyCheck) (failed, missing []string) {
+func evaluateChecks(p *Profile, m *Machine, checks []VerifyCheck) (failed, missing []string) {
 	seen := map[string]bool{}
 	for _, c := range checks {
 		seen[c.Name] = true
@@ -242,7 +305,7 @@ func evaluateChecks(m *Machine, checks []VerifyCheck) (failed, missing []string)
 			failed = append(failed, c.Name)
 		}
 	}
-	for _, name := range requiredChecks(m) {
+	for _, name := range requiredChecks(p, m) {
 		if !seen[name] {
 			missing = append(missing, name)
 		}

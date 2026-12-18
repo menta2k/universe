@@ -42,7 +42,8 @@ func AuthMiddleware(operators *biz.OperatorUsecase, cookieName string) middlewar
 			if err != nil {
 				return nil, ErrUnauthenticated()
 			}
-			return next(context.WithValue(ctx, operatorCtxKey{}, op), req)
+			ctx = biz.WithActor(context.WithValue(ctx, operatorCtxKey{}, op), op.Username)
+			return next(ctx, req)
 		}
 	}
 }

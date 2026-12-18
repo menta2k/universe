@@ -3,7 +3,8 @@
  * Profiles page: server-paginated profile list with create/edit/clone/preview
  * and delete (blocked with a friendly 409 message while machines are assigned).
  * Each row shows an OS family + release chip; clone can convert a profile to
- * the other OS family.
+ * the other OS family. The editor gets the mirrored Compose versions from the
+ * artifacts store, refreshed each time it opens.
  */
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -15,10 +16,13 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProfileEditor from '../components/ProfileEditor.vue'
 import type { ProfileEditorMode } from '../components/ProfileEditor.vue'
 import ProfilePreviewDrawer from '../components/ProfilePreviewDrawer.vue'
+import { useArtifactsStore } from '../stores/artifacts'
 import { useProfilesStore } from '../stores/profiles'
 
 const store = useProfilesStore()
 const { profiles, total, loading, error } = storeToRefs(store)
+const artifactsStore = useArtifactsStore()
+const { composeVersions } = storeToRefs(artifactsStore)
 
 const headers = [
   { title: 'Name', key: 'name', sortable: false },
@@ -61,6 +65,7 @@ function openCreate(): void {
   editingId.value = null
   editorServerErrors.value = {}
   editorOpen.value = true
+  void artifactsStore.loadComposeVersions()
 }
 
 function openEdit(profile: Profile): void {
@@ -69,6 +74,7 @@ function openEdit(profile: Profile): void {
   editingId.value = profile.id
   editorServerErrors.value = {}
   editorOpen.value = true
+  void artifactsStore.loadComposeVersions()
 }
 
 async function onEditorSave(values: ProfileInput): Promise<void> {
@@ -241,6 +247,7 @@ watch(error, (message) => {
 
   <ProfileEditor
     v-model="editorOpen"
+    :compose-versions="composeVersions"
     :initial="editorInitial"
     :mode="editorMode"
     :saving="editorSaving"

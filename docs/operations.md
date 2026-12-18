@@ -170,6 +170,130 @@ TCP 22 on the production address. Read failures from the session timeline:
 `verify_url` must be reachable from the **production** network, not only from
 the provisioning one.
 
+## Flatcar day-2 lifecycle: updates, data disk, Compose
+
+These settings live in the Flatcar profile's **Updates & maintenance**, **Data
+disk** and **Compose** sections, plus three machine fields. See
+[`specs/003-flatcar-lifecycle/`](../specs/003-flatcar-lifecycle/).
+
+### Updates from an internal server (Nebraska)
+
+Every Flatcar host gets `/etc/flatcar/update.conf`:
+
+| Profile field | Effect |
+|---|---|
+| `update_source` | blank (default): the internal server if `boot_files.flatcar.update_server_url` is set, otherwise updates are disabled. `internal` requires that URL. `public` uses Flatcar's public server (hosts need internet access; the preview warns). `disabled` writes `SERVER=disabled`. |
+| `update_group` | the Nebraska channel/group; blank = the profile's channel. |
+| `reboot_strategy` | `reboot` (default): locksmithd reboots after an update, inside the window if one is set. `off`: updates are staged and applied at the next manual reboot. |
+
+netbootd mirrors each Flatcar version's update payload
+(`flatcar_production_update.gz`) with the install set. It checks the payload
+against the published `.sha256` and **pins** the hash on first fetch; a later
+fetch or upload with a different hash is refused ("hash mismatch"). Turn this
+off with `boot_files.flatcar.fetch_update_payloads: false`.
+
+To serve the payloads, run Nebraska from [`deploy/nebraska/`](../deploy/nebraska/)
+with `boot_files.flatcar.package_dir` shared read-only into it. netbootd
+writes `flatcar-amd64-<v>.gz` (a hard link to the verified copy) and
+`flatcar-amd64-<v>.json` there. Register each version in Nebraska's UI with
+the `.json` values; the Boot Files page ("Flatcar updates") shows the same
+values with copy buttons. The recipe requires OIDC (or GitHub) login for the UI
+and API. Only `/v1/update/` and `/flatcar/` are open to hosts.
+
+### Maintenance windows and staggering
+
+`window_start` is `HH:MM` (daily) or `Day HH:MM` (weekly, `Mon`…`Sun`), in the
+host's time zone (UTC by default); `window_length` is a duration from `30m` to
+`168h`. Set both or neither. They become `LOCKSMITHD_REBOOT_WINDOW_START` and
+`LOCKSMITHD_REBOOT_WINDOW_LENGTH`.
+
+To stagger a fleet, set a machine's `window_start_override` (same format).
+It replaces the start but keeps the profile's length. An override is ignored
+(and the preview warns) when the profile has no window. Changes apply at the
+next install; existing hosts keep their rendered `update.conf`.
+
+### Data disk: kept across reinstall
+
+With `data_disk_enabled`, each machine needs `data_disk`: a stable
+`/dev/disk/by-id/...` path that differs from the install disk (provisioning
+is refused otherwise). netbootd creates one GPT partition labelled `nb-data`
+and an `ext4` (or `xfs`) filesystem labelled `nb-data`, mounted at
+`/var/mnt/data`. `/var/lib/docker`, `/var/lib/containerd` and `/var/lib/apps`
+are bind-mounted from it, and docker and containerd require those mounts.
+
+On every install, a preflight in `install.sh` inspects the data disk
+**before anything is written**:
+
+| Data disk holds | Result |
+|---|---|
+| nothing (blank) | partitioned and formatted |
+| exactly the netbootd layout (`nb-data` partition and filesystem of the profile's type) | **kept** as is |
+| anything else | install **fails** with `reason=data_disk_foreign` and a summary in `found` (e.g. `xfs label=backup`); no disk is touched |
+
+Other preflight reasons:
+- `data_disk_missing`: the path does not exist on the host;
+- `data_disk_same_as_install`;
+- `data_disk_not_a_disk`: the path is a partition, not a whole disk;
+- `data_disk_probe_failed`: `wipefs` or `lsblk` failed. The preflight fails
+  closed: a disk it cannot inspect is never treated as blank.
+
+To start over, set the machine's **wipe on next install** flag (it needs a
+`data_disk`; the UI asks for confirmation). The next provisioning session
+consumes it in the same transaction that opens the session. The flag belongs
+to the disk it was armed for: changing or clearing `data_disk` disarms it,
+unless the same update arms it again. The session shows
+"data disk wiped" (`data_wipe_requested`), and `data_wipe_armed` /
+`data_wipe_consumed` events record who armed it. That install wipes and
+reformats the data disk, including a foreign one; later installs keep it again.
+The installed host's Ignition config keeps that wipe, so do not force
+Ignition to run again on it (for example via `/boot/flatcar/first_boot`);
+reinstall through netbootd instead.
+
+First-boot verification adds `data_disk_mounted` (the data filesystem is on
+the configured disk, not the root disk) and `docker_on_data_disk`.
+
+### Docker Compose and stacks
+
+Compose is installed as the sysext-bakery `docker-compose` system extension,
+so it survives OS updates. Mirror a version first: Boot Files, **Fetch
+Compose** (or `boot_files.compose.versions` with `auto_fetch: true`). netbootd
+reads `SHA256SUMS` from `boot_files.compose.base_url` (HTTPS only), checks the
+image and pins its hash on first fetch. Uploads must declare the `sha256`;
+with no pin yet, an upload creates it (`source=uploaded`). To trust a
+different image for a version, delete the pin (refused while a profile uses
+the version), then fetch or upload again.
+
+A profile's `compose_version` must be mirrored. Hosts download the image from
+`/boot/sysext/compose/<version>` during the first boot's Ignition stage, and
+Ignition checks it against the pin. netbootd itself refuses to serve a stored
+image whose bytes no longer match the pin. Verification adds
+`compose_available`. To upgrade Compose, change the profile's version and
+reinstall; systemd-sysupdate is not configured.
+
+`compose_stacks` lists stack names (lowercase letters, digits, `-`, `_`).
+Each gets `netbootd-compose@<stack>.service`, which runs `docker compose up -d`
+in `/var/lib/apps/<stack>` at boot and `docker compose stop` at shutdown.
+netbootd does not deliver stack content. Place `compose.yaml` in
+`/var/lib/apps/<stack>/` on the host (it lives on the data disk, so it
+survives reinstall). A stack without that file is skipped, not failed.
+
+**Published container ports bypass `firewall_allow`.** Docker forwards them
+through its own DNAT/forward rules, which the netbootd input firewall does not
+filter. Publish only what you intend to expose, or bind ports to
+`127.0.0.1`.
+
+### Reserved paths
+
+`butane_extra` cannot write or override anything netbootd renders for these
+features, so a snippet that does is rejected:
+- `/etc/flatcar/`, the sysupdate configs, and every sysext directory
+  (`/etc/extensions/`, `/opt/extensions/`, `/var/lib/extensions/`,
+  `/run/extensions/`, `/usr/local/lib/extensions/`);
+- `/etc/fstab`, and links that lead into or above any reserved path;
+- `/etc/docker/` and `/etc/containerd/`;
+- `/var/mnt/data` and `/var/lib/{docker,containerd,apps}`;
+- the docker, containerd, locksmithd, update-engine and systemd-sysext units, and mount units (`var-*`).
+
 
 ## Tuning event retention
 

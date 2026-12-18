@@ -35,6 +35,54 @@ service ArtifactService {
       body: "*"
     };
   }
+  // FetchCompose mirrors a docker-compose sysext image, verifies it against
+  // the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+  // FetchFlatcar; progress arrives as media_verify events.
+  rpc FetchCompose(FetchComposeRequest) returns (FetchComposeReply) {
+    option (google.api.http) = {
+      post: "/api/v1/artifacts/compose:fetch"
+      body: "*"
+    };
+  }
+  // DeleteComposePin removes a Compose version's pin; refused (409) while a
+  // profile references the version.
+  rpc DeleteComposePin(ComposePinRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/api/v1/artifacts/compose-pins/{version}"};
+  }
+  // GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+  // for a mirrored Flatcar update payload (003).
+  rpc GetUpdatePackage(UpdatePackageRequest) returns (UpdatePackage) {
+    option (google.api.http) = {get: "/api/v1/artifacts/update-packages/{version}"};
+  }
+}
+
+message FetchComposeRequest {
+  string version = 1; // e.g. 5.8.1
+}
+
+message FetchComposeReply {
+  string version = 1;
+  string state = 2;  // accepted | already_present | in_progress
+  string sha256 = 3; // the pin, when already present
+}
+
+message ComposePinRequest {
+  string version = 1;
+}
+
+message UpdatePackageRequest {
+  string version = 1;
+}
+
+message UpdatePackage {
+  string version = 1;
+  string channel = 2;
+  string url = 3;      // Nebraska package URL base (empty if unknown)
+  string filename = 4; // flatcar-amd64-<version>.gz
+  int64 size = 5;
+  string hash = 6;     // base64 SHA-1
+  string sha256 = 7;   // base64 SHA-256
+  bool published = 8;  // written to package_dir
 }
 
 message FetchFlatcarRequest {
@@ -50,7 +98,7 @@ message FetchFlatcarReply {
 
 message BootArtifact {
   string id = 1;
-  string kind = 2;           // kernel | initrd | ipxe_bin | other | flatcar_image | signature
+  string kind = 2;           // kernel | initrd | ipxe_bin | other | flatcar_image | signature | flatcar_update | compose_sysext
   string ubuntu_release = 3; // Legacy: jammy | noble | empty (ubuntu rows only)
   string filename = 4;
   int64 size_bytes = 5;

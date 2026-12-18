@@ -34,6 +34,7 @@ function baseSession(overrides: Partial<ProvisioningSession> = {}): Provisioning
     started_at: '2026-07-18T10:00:00Z',
     ended_at: '2026-07-18T10:05:00Z',
     failure_phase: null,
+    data_wipe_requested: false,
     ...overrides,
   }
 }
@@ -139,6 +140,18 @@ describe('components/SessionTimeline', () => {
     expect(items[2].text()).toContain('10.0.0.10:22')
     // The raw JSON dump is replaced by the list.
     expect(wrapper.text()).not.toContain('"checks"')
+  })
+
+  it('marks a session that wiped the data disk', () => {
+    const wiped = mountTimeline({
+      session: baseSession({ data_wipe_requested: true }),
+      timeline: [],
+      evidence: {},
+    })
+    expect(wiped.get('[data-testid="data-wipe-chip"]').text()).toBe('Data disk wiped')
+
+    const kept = mountTimeline({ session: baseSession(), timeline: [], evidence: {} })
+    expect(kept.find('[data-testid="data-wipe-chip"]').exists()).toBe(false)
   })
 
   it('subscribes to live updates while verifying', () => {

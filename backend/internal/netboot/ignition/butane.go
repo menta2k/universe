@@ -43,7 +43,39 @@ type user struct {
 }
 
 type storage struct {
-	Files []file `json:"files,omitempty"`
+	Disks       []disk       `json:"disks,omitempty"`
+	Filesystems []filesystem `json:"filesystems,omitempty"`
+	Files       []file       `json:"files,omitempty"`
+	Links       []link       `json:"links,omitempty"`
+}
+
+// disk, partition and filesystem describe the data disk (003, research R2).
+type disk struct {
+	Device     string      `json:"device"`
+	WipeTable  *bool       `json:"wipe_table,omitempty"`
+	Partitions []partition `json:"partitions,omitempty"`
+}
+
+type partition struct {
+	Number  int    `json:"number"`
+	Label   string `json:"label,omitempty"`
+	SizeMiB *int   `json:"size_mib,omitempty"`
+}
+
+type filesystem struct {
+	Device         string `json:"device"`
+	Format         string `json:"format"`
+	Label          string `json:"label,omitempty"`
+	Path           string `json:"path,omitempty"`
+	WipeFilesystem *bool  `json:"wipe_filesystem,omitempty"`
+	WithMountUnit  *bool  `json:"with_mount_unit,omitempty"`
+}
+
+type link struct {
+	Path      string `json:"path"`
+	Target    string `json:"target"`
+	Hard      *bool  `json:"hard,omitempty"`
+	Overwrite *bool  `json:"overwrite,omitempty"`
 }
 
 // file is a storage.files entry. Contents are always given as an explicit
@@ -59,7 +91,12 @@ type file struct {
 }
 
 type source struct {
-	Source string `json:"source"`
+	Source       string        `json:"source"`
+	Verification *verification `json:"verification,omitempty"`
+}
+
+type verification struct {
+	Hash string `json:"hash"`
 }
 
 type systemd struct {

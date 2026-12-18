@@ -21,9 +21,10 @@ type ArtifactUsecase struct {
 	log       *slog.Logger
 	// verifier and events are set by EnableFlatcarUploads; without a verifier
 	// every Flatcar upload is refused.
-	verifier SignatureVerifier
-	events   *EventRecorder
-	fetcher  FlatcarFetchStarter
+	verifier  SignatureVerifier
+	events    *EventRecorder
+	fetcher   FlatcarFetchStarter
+	lifecycle *LifecycleMedia
 }
 
 // EnableFlatcarUploads wires the signature verifier (and event recorder for
@@ -109,6 +110,11 @@ func (u *ArtifactUsecase) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if handled, err := u.guardLifecycleDelete(ctx, a); err != nil {
+		return err
+	} else if handled {
+		return u.deleteArtifact(ctx, id)
+	}
 	if key, scoped := a.key(); scoped && a.Kind != ArtifactIPXEBin && a.Kind != ArtifactOther {
 		used, err := u.repo.ReferencedBy(ctx, key, a.Kind)
 		if err != nil {
@@ -118,6 +124,10 @@ func (u *ArtifactUsecase) Delete(ctx context.Context, id string) error {
 			return ErrArtifactInUse
 		}
 	}
+	return u.deleteArtifact(ctx, id)
+}
+
+func (u *ArtifactUsecase) deleteArtifact(ctx context.Context, id string) error {
 	if err := u.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("delete artifact: %w", err)
 	}

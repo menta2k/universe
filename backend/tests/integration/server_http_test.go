@@ -31,6 +31,9 @@ type fullServerOpts struct {
 	artifacts    func(*biz.ArtifactUsecase, *biz.EventRecorder) // extra usecase wiring
 	// fetcher, when set, builds the Flatcar fetcher over the server's store.
 	fetcher func(*data.ArtifactStore, *biz.EventRecorder) biz.FlatcarFetchStarter
+	// lifecycle, when set, enables the 003 media (pins, pinned uploads,
+	// Compose catalog) and builds the Compose fetcher.
+	lifecycle func(*data.ArtifactStore, *data.MediaPinRepo, *biz.EventRecorder) biz.ComposeFetchStarter
 }
 
 func startFullServer(t *testing.T, env *testenv.Env, opts ...fullServerOpts) string {
@@ -73,6 +76,12 @@ func startFullServer(t *testing.T, env *testenv.Env, opts ...fullServerOpts) str
 	}
 	if o.fetcher != nil {
 		artifactsUC.EnableFlatcarFetch(o.fetcher(artifactStore, events))
+	}
+	if o.lifecycle != nil {
+		pins := data.NewMediaPinRepo(env.Data)
+		artifactsUC.EnableLifecycle(biz.LifecycleMedia{Pins: pins, Store: artifactStore,
+			Compose: o.lifecycle(artifactStore, pins, events)})
+		profiles.WithComposeCatalog(data.NewComposeMedia(artifactStore, pins))
 	}
 
 	authSvc := service.NewAuthService(operators)

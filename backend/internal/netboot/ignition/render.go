@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	installScriptPath  = "/opt/netbootd/install.sh"
-	targetPath         = "/opt/netbootd/target.ign"
-	verifyScriptPath   = "/opt/netbootd/verify.sh"
-	verifyDropinName   = "10-netbootd-verify-url.conf"
+	installScriptPath = "/opt/netbootd/install.sh"
+	targetPath        = "/opt/netbootd/target.ign"
+	verifyScriptPath  = "/opt/netbootd/verify.sh"
+	verifyDropinName  = "10-netbootd-verify-url.conf"
 	// verifyEnvPath holds the verify token: root-only, unlike unit drop-ins.
-	verifyEnvPath = "/etc/netbootd/verify.env"
+	verifyEnvPath      = "/etc/netbootd/verify.env"
 	defaultInstallDisk = "/dev/sda"
 )
 
@@ -47,6 +47,11 @@ type Input struct {
 	VerifyToken    string // first-boot verification token (research R12)
 	FlatcarVersion string
 	Debug          bool // adds flatcar.autologin to the live kernel command line
+	// 003-flatcar-lifecycle. The data disk and window override come from
+	// Machine; these are the values the renderer cannot derive itself.
+	DataWipe        bool   // this session wipes the data disk (token payload)
+	UpdateServerURL string // configured internal update server; "" = none
+	ComposeSHA256   string // pinned hash of Profile.ComposeVersion's sysext
 }
 
 // shq single-quotes s for POSIX shells.
@@ -161,11 +166,7 @@ func RenderInstall(in Input) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render flatcar target: %w", err)
 	}
-	script, err := execScript("install.sh.tmpl", map[string]any{
-		"ReportURL": in.bootURL() + "/boot/report/" + in.Token, "InstallDisk": in.installDisk(),
-		"BootMAC": strings.ToLower(in.Machine.MAC), "ProdNetwork": in.Machine.InstallNetwork.Address != "",
-		"Version": in.FlatcarVersion, "MirrorURL": in.bootURL() + "/boot/flatcar",
-	})
+	script, err := execScript("install.sh.tmpl", installVars(in))
 	if err != nil {
 		return "", err
 	}
@@ -192,10 +193,7 @@ func renderTarget(in Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	verify, err := execScript("verify.sh.tmpl", map[string]any{
-		"Hostname": in.Machine.Name, "ProdAddress": in.Machine.InstallNetwork.Address,
-		"ProdGateway": in.Machine.InstallNetwork.Gateway,
-	})
+	verify, err := execScript("verify.sh.tmpl", verifyVars(in))
 	if err != nil {
 		return "", err
 	}
@@ -206,10 +204,15 @@ func renderTarget(in Input) (string, error) {
 		Name: "netbootd-verify.service", Enabled: ptr(true), Contents: verifyUnit,
 		Dropins: []dropin{{Name: verifyDropinName, Contents: "[Service]\nEnvironmentFile=" + verifyEnvPath + "\n"}},
 	}
+	life, err := renderLifecycle(in)
+	if err != nil {
+		return "", err
+	}
 	doc := butaneDoc{
-		Passwd:  &passwd{Users: []user{targetUser(in.Profile)}},
-		Storage: &storage{Files: files},
-		Systemd: &systemd{Units: append(hardUnits, verifyUnitDef)},
+		Passwd: &passwd{Users: []user{targetUser(in.Profile)}},
+		Storage: &storage{Files: append(files, life.files...), Links: life.links,
+			Disks: life.disks, Filesystems: life.filesystems},
+		Systemd: &systemd{Units: append(append(hardUnits, verifyUnitDef), life.units...)},
 	}
 	// The operator snippet is re-validated at render time and merged as an
 	// explicit data URL (research R10).

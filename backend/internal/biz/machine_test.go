@@ -87,6 +87,15 @@ func (f *fakeMachineRepo) Update(_ context.Context, id string, u MachineUpdate) 
 	if u.State != nil {
 		cp.State = *u.State
 	}
+	if u.DataDisk != nil {
+		cp.DataDisk = *u.DataDisk
+	}
+	if u.WindowStartOverride != nil {
+		cp.WindowStartOverride = *u.WindowStartOverride
+	}
+	if u.WipeDataNextInstall != nil {
+		cp.WipeDataNextInstall = *u.WipeDataNextInstall
+	}
 	f.byID[id] = &cp
 	out := cp
 	return &out, nil
@@ -108,6 +117,9 @@ func (f *fakeMachineRepo) ListUnknownBoots(_ context.Context, _, _ int) ([]*Unkn
 type fakeSessionRepo struct {
 	byID   map[string]*Session
 	nextID int
+	// machines, when set, lets Create consume the machine's wipe flag the way
+	// the SQL repo does in its transaction (003).
+	machines *fakeMachineRepo
 }
 
 func newFakeSessionRepo() *fakeSessionRepo {
@@ -122,6 +134,11 @@ func (f *fakeSessionRepo) Create(_ context.Context, s *Session) (*Session, error
 	}
 	f.nextID++
 	cp := *s
+	if f.machines != nil {
+		if m, ok := f.machines.byID[s.MachineID]; ok && m.WipeDataNextInstall {
+			cp.DataWipeRequested, m.WipeDataNextInstall = true, false
+		}
+	}
 	cp.ID = fmt.Sprintf("s%d", f.nextID)
 	cp.State = SessionActive
 	cp.StartedAt = time.Now()

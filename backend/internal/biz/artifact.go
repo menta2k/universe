@@ -22,7 +22,46 @@ const (
 	// ArtifactSignature is the detached OpenPGP signature of the install image,
 	// served next to it for flatcar-install's own check.
 	ArtifactSignature ArtifactKind = "signature"
+	// ArtifactFlatcarUpdate is the Omaha update payload served by Nebraska
+	// (flatcar_production_update.gz), pinned by SHA-256 (003).
+	ArtifactFlatcarUpdate ArtifactKind = "flatcar_update"
+	// ArtifactComposeSysext is a docker-compose systemd-sysext image, pinned
+	// by SHA-256 (003).
+	ArtifactComposeSysext ArtifactKind = "compose_sysext"
 )
+
+// PinSource records how a media pin was first established.
+type PinSource string
+
+const (
+	PinFetched  PinSource = "fetched"
+	PinUploaded PinSource = "uploaded"
+)
+
+// MediaPin is the trust-on-first-use hash of an unsigned upstream file.
+type MediaPin struct {
+	Kind     ArtifactKind
+	Version  string
+	SHA256   string
+	Source   PinSource
+	PinnedBy string
+	PinnedAt time.Time
+}
+
+// ComposeImageName is the upstream (and stored) name of a Compose sysext.
+func ComposeImageName(version string) string { return "docker-compose-" + version + "-x86-64.raw" }
+
+// ErrPinMismatch means content differs from the hash pinned for its version.
+var ErrPinMismatch = errors.New("hash mismatch")
+
+// MediaPinRepo stores media pins. Pin is insert-only: pinning a version that
+// already has a different hash returns ErrPinMismatch.
+type MediaPinRepo interface {
+	Get(ctx context.Context, kind ArtifactKind, version string) (*MediaPin, error)
+	Pin(ctx context.Context, p MediaPin) (*MediaPin, error)
+	Delete(ctx context.Context, kind ArtifactKind, version string) error
+	Versions(ctx context.Context, kind ArtifactKind) ([]string, error)
+}
 
 // FlatcarArtifactKinds is the complete per-version Flatcar set.
 var FlatcarArtifactKinds = []ArtifactKind{ArtifactKernel, ArtifactInitrd, ArtifactFlatcarImage, ArtifactSignature}

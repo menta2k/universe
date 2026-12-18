@@ -25,7 +25,7 @@ func toSessionReply(v *biz.SessionView) *v1.ProvisioningSession {
 		Id: v.ID, MachineId: v.MachineID, MachineName: v.MachineName, MachineMac: v.MachineMAC,
 		ProfileId: v.ProfileID, ProfileVersion: int32(v.ProfileVersion),
 		State: string(v.State), StartedAt: timestamppb.New(v.StartedAt),
-		FailurePhase: v.FailurePhase,
+		FailurePhase: v.FailurePhase, DataWipeRequested: v.DataWipeRequested,
 	}
 	if !v.EndedAt.IsZero() && v.EndedAt.Unix() > 0 {
 		reply.EndedAt = timestamppb.New(v.EndedAt)

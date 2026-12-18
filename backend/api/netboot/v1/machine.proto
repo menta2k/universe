@@ -70,6 +70,11 @@ message Machine {
   string active_session_id = 11; // empty when no active session
   string network_config = 12;    // JSON netplan override; empty => use profile's
   InstallNetwork install_network = 13; // friendly production network; unset when not configured
+  // Flatcar lifecycle (003): data disk (by-id path), maintenance-window start
+  // override, and the one-shot wipe-on-next-install flag.
+  string data_disk = 14;
+  string window_start_override = 15;
+  bool wipe_data_next_install = 16;
 }
 
 // InstallNetwork is the friendly "production network" for the 2-NIC netboot
@@ -106,6 +111,10 @@ message CreateMachineRequest {
   string notes = 6;
   string network_config = 7; // JSON netplan override; empty => use profile's
   InstallNetwork install_network = 8; // friendly production network
+  // Flatcar lifecycle (003): data disk (by-id path), maintenance-window start
+  // override, and the one-shot wipe-on-next-install flag.
+  string data_disk = 9;
+  string window_start_override = 10;
 }
 
 message UpdateMachineRequest {
@@ -118,6 +127,10 @@ message UpdateMachineRequest {
   // Set to replace the production network; an InstallNetwork with an empty
   // address clears it.
   InstallNetwork install_network = 7;
+  // Flatcar lifecycle (003); unset leaves the field unchanged.
+  optional string data_disk = 8;
+  optional string window_start_override = 9;
+  optional bool wipe_data_next_install = 10;
 }
 
 message UnknownBoot {

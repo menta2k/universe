@@ -7,6 +7,8 @@
  *
  * A read-only evidence viewer is shown for `failed` / `stale` sessions, and a
  * Flatcar `verify_report` event renders its first-boot checks as a list.
+ * A session that consumed the machine's one-shot wipe flag carries a
+ * "Data disk wiped" chip (003 `data_wipe_requested`).
  */
 import { computed, onBeforeUnmount, watch } from 'vue'
 
@@ -123,6 +125,19 @@ onBeforeUnmount(() => store.unsubscribeLive())
 
 <template>
   <div>
+    <v-chip
+      v-if="session?.data_wipe_requested"
+      class="mb-3"
+      color="warning"
+      data-testid="data-wipe-chip"
+      label
+      prepend-icon="mdi-harddisk-remove"
+      size="small"
+      title="This install consumed the machine's one-shot wipe flag and formatted its data disk."
+      variant="tonal"
+    >
+      Data disk wiped
+    </v-chip>
     <v-timeline v-if="orderedEvents.length > 0" density="compact" side="end" truncate-line="both">
       <v-timeline-item
         v-for="(event, index) in orderedEvents"

@@ -6,7 +6,9 @@ package conf
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -125,6 +127,19 @@ type BootFiles struct {
 	ISOURLs map[string]string `yaml:"iso_urls"`
 	// Flatcar configures Flatcar Container Linux boot files (002-flatcar).
 	Flatcar FlatcarFiles `yaml:"flatcar"`
+	// Compose configures mirrored docker-compose sysext images (003).
+	Compose ComposeFiles `yaml:"compose"`
+}
+
+// ComposeFiles configures the docker-compose system-extension mirror (003).
+type ComposeFiles struct {
+	// AutoFetch ensures Versions at startup (best effort).
+	AutoFetch bool `yaml:"auto_fetch"`
+	// Versions of Compose to mirror, e.g. ["5.8.1"].
+	Versions []string `yaml:"versions"`
+	// BaseURL serves SHA256SUMS and docker-compose-<v>-x86-64.raw; https only.
+	// Default: https://extensions.flatcar.org/extensions/docker-compose/
+	BaseURL string `yaml:"base_url"`
 }
 
 // FlatcarFiles configures fetching and verifying Flatcar boot files.
@@ -140,6 +155,21 @@ type FlatcarFiles struct {
 	BaseURL string `yaml:"base_url"`
 	// SigningKeyFile overrides the embedded Flatcar image signing key.
 	SigningKeyFile string `yaml:"signing_key_file"`
+	// UpdateServerURL is the internal (Nebraska) Omaha endpoint installed
+	// hosts use, e.g. http://nebraska.lan:8000/v1/update/ (003). Empty means
+	// the internal update source is unavailable.
+	UpdateServerURL string `yaml:"update_server_url"`
+	// PackageDir is Nebraska's flatcar-packages-path; verified update
+	// payloads are published there. Empty: stored but not published.
+	PackageDir string `yaml:"package_dir"`
+	// FetchUpdatePayloads also mirrors each release's update payload
+	// (default true).
+	FetchUpdatePayloads *bool `yaml:"fetch_update_payloads"`
+}
+
+// UpdatePayloadsEnabled reports whether update payloads are mirrored.
+func (f FlatcarFiles) UpdatePayloadsEnabled() bool {
+	return f.FetchUpdatePayloads == nil || *f.FetchUpdatePayloads
 }
 
 // FlatcarPin is one pinned Flatcar version.
@@ -262,6 +292,7 @@ func validate(c *Config) error {
 	}
 	errs = append(errs, validateBoot(c.Boot)...)
 	errs = append(errs, validateFlatcar(c.BootFiles.Flatcar)...)
+	errs = append(errs, validateLifecycle(c.BootFiles)...)
 	if len(c.BootstrapOperator.Password) < minBootstrapPasswordLen {
 		errs = append(errs, fmt.Errorf(
 			"bootstrap_operator.password must be at least %d characters", minBootstrapPasswordLen))
@@ -303,6 +334,33 @@ func validateFlatcar(f FlatcarFiles) []error {
 		}
 		if !flatcarVersionRe.MatchString(p.Version) {
 			errs = append(errs, fmt.Errorf("boot_files.flatcar.pinned[%d]: version must look like 4757.2.5", i))
+		}
+	}
+	return errs
+}
+
+// validateLifecycle checks the 003 update-server, package-dir and Compose
+// mirror settings.
+func validateLifecycle(b BootFiles) []error {
+	var errs []error
+	if u := b.Flatcar.UpdateServerURL; u != "" {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" ||
+			!strings.HasSuffix(p.Path, "/v1/update/") {
+			errs = append(errs, fmt.Errorf("boot_files.flatcar.update_server_url must be an http(s) URL ending in /v1/update/"))
+		}
+	}
+	if d := b.Flatcar.PackageDir; d != "" && !filepath.IsAbs(d) {
+		errs = append(errs, fmt.Errorf("boot_files.flatcar.package_dir must be an absolute path"))
+	}
+	for i, v := range b.Compose.Versions {
+		if !flatcarVersionRe.MatchString(v) {
+			errs = append(errs, fmt.Errorf("boot_files.compose.versions[%d]: version must look like 5.8.1", i))
+		}
+	}
+	if u := b.Compose.BaseURL; u != "" {
+		if p, err := url.Parse(u); err != nil || p.Scheme != "https" || p.Host == "" {
+			errs = append(errs, fmt.Errorf("boot_files.compose.base_url must be an https URL"))
 		}
 	}
 	return errs

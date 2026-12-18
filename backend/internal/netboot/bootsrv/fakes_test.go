@@ -168,6 +168,7 @@ type fakeBoot struct {
 	reports     []string
 	verifyCalls []verifyCall
 	verifyErr   error
+	lastReport  biz.InstallReport
 }
 
 type verifyCall struct {
@@ -190,7 +191,9 @@ func (f *fakeBoot) BootInfoBySession(_ context.Context, id string) (*biz.BootDec
 	return f.dec, nil
 }
 
-func (f *fakeBoot) ReportInstall(_ context.Context, id, status, _ string) error {
+func (f *fakeBoot) ReportInstall(_ context.Context, id string, rep biz.InstallReport) error {
+	status := rep.Status
+	f.lastReport = rep
 	f.reports = append(f.reports, id+":"+status)
 	return nil
 }

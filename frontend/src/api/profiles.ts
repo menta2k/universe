@@ -11,12 +11,15 @@
  */
 import { request } from './http'
 import type {
+  DataFS,
   FlatcarChannel,
   OSFamily,
   Profile,
   ProfileRelease,
+  RebootStrategy,
   StorageLayout,
   UbuntuRelease,
+  UpdateSource,
 } from './types'
 
 const BASE = '/api/v1/profiles'
@@ -70,8 +73,28 @@ export interface UbuntuProfileInput extends ProfileInputBase {
   readonly late_commands: readonly string[]
 }
 
+/**
+ * Flatcar lifecycle fields (003): updates & maintenance, data disk and
+ * Compose. Only Flatcar payloads carry them; the server rejects them on
+ * Ubuntu profiles.
+ */
+export interface FlatcarLifecycleInput {
+  /** '' = default (internal if configured, else disabled). */
+  readonly update_source: UpdateSource
+  /** '' = the profile's channel. */
+  readonly update_group: string
+  readonly reboot_strategy: RebootStrategy
+  readonly window_start: string
+  readonly window_length: string
+  readonly data_disk_enabled: boolean
+  readonly data_fs: DataFS
+  /** '' = no Compose; must be a mirrored version. */
+  readonly compose_version: string
+  readonly compose_stacks: readonly string[]
+}
+
 /** Flatcar create/update payload: no Ubuntu-only fields. */
-export interface FlatcarProfileInput extends ProfileInputBase {
+export interface FlatcarProfileInput extends ProfileInputBase, FlatcarLifecycleInput {
   readonly os_family: 'flatcar'
   readonly release: FlatcarChannel
   /** Pinned "NNNN.N.N"; empty means newest stored for the channel. */
@@ -108,6 +131,15 @@ interface WireProfile {
   readonly install_disk?: string
   readonly firewall_allow?: readonly string[]
   readonly butane_extra?: string
+  readonly update_source?: string
+  readonly update_group?: string
+  readonly reboot_strategy?: string
+  readonly window_start?: string
+  readonly window_length?: string
+  readonly data_disk_enabled?: boolean
+  readonly data_fs?: string
+  readonly compose_version?: string
+  readonly compose_stacks?: readonly string[]
   readonly keyboard_layout?: string
   readonly keyboard_variant?: string
   readonly locale?: string
@@ -173,9 +205,29 @@ function normalizeRelease(wire: WireProfile, family: OSFamily): ProfileRelease {
   return normalizeUbuntuRelease(release) || 'noble'
 }
 
+function normalizeUpdateSource(value: string | undefined): UpdateSource {
+  return value === 'internal' || value === 'public' || value === 'disabled' ? value : ''
+}
+
+/** Flatcar lifecycle fields (003), with the server defaults filled in. */
+function normalizeLifecycle(wire: WireProfile) {
+  return {
+    update_source: normalizeUpdateSource(wire.update_source),
+    update_group: wire.update_group ?? '',
+    reboot_strategy: (wire.reboot_strategy === 'off' ? 'off' : 'reboot') as RebootStrategy,
+    window_start: wire.window_start ?? '',
+    window_length: wire.window_length ?? '',
+    data_disk_enabled: wire.data_disk_enabled ?? false,
+    data_fs: (wire.data_fs === 'xfs' ? 'xfs' : 'ext4') as DataFS,
+    compose_version: wire.compose_version ?? '',
+    compose_stacks: wire.compose_stacks ?? [],
+  }
+}
+
 function normalizeProfile(wire: WireProfile): Profile {
   const family = normalizeOSFamily(wire.os_family)
   return {
+    ...normalizeLifecycle(wire),
     id: wire.id,
     name: wire.name,
     version: Number(wire.version ?? 1),

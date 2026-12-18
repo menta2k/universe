@@ -2,24 +2,30 @@
 /**
  * Boot Files page: kernel/initrd/iPXE and Flatcar artifact management plus a
  * tab of TFTP/HTTP transfer activity. The table is grouped by OS family, then
- * release and version. The store owns all API access; this page wires the
- * upload/replace dialog, the "Fetch Flatcar" dialog with its live
- * `media_verify` progress (SSE), a delete confirmation (surfacing 409
+ * release and version, with "Flatcar updates" and "Compose" groups (003). The
+ * store owns all API access; this page wires the upload/replace dialog, the
+ * "Fetch Flatcar" and "Fetch Compose" dialogs with their live `media_verify`
+ * progress (SSE), the expandable Nebraska package values of each update
+ * payload, delete confirmations for files and Compose pins (surfacing 409
  * "referenced by a profile" conflicts), and the transfer filter.
  */
 import { storeToRefs } from 'pinia'
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 
-import type { FlatcarFetchResult } from '../api/artifacts'
+import { PINNED_KINDS, type ComposeFetchResult, type FlatcarFetchResult } from '../api/artifacts'
 import { ApiError } from '../api/http'
 import type { ArtifactKind, BootArtifact } from '../api/types'
 import ArtifactUploadDialog from '../components/ArtifactUploadDialog.vue'
 import type { ArtifactDialogMode, ArtifactFormValues } from '../components/ArtifactUploadDialog.vue'
+import ComposeFetchDialog from '../components/ComposeFetchDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import FlatcarFetchDialog from '../components/FlatcarFetchDialog.vue'
 import type { FlatcarFetchValues } from '../components/FlatcarFetchDialog.vue'
 import MediaVerifyProgress from '../components/MediaVerifyProgress.vue'
+import UpdatePackageCard from '../components/UpdatePackageCard.vue'
+import { useComposeFetch, useComposePinDelete } from '../composables/useComposeMedia'
 import { useArtifactsStore } from '../stores/artifacts'
+import { KIND_COLORS, KIND_LABELS } from '../utils/artifacts'
 import { formatBytes } from '../utils/bytes'
 
 const store = useArtifactsStore()
@@ -38,22 +44,8 @@ const {
 
 const tab = ref<'artifacts' | 'transfers'>('artifacts')
 
-const KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
-  kernel: 'Kernel',
-  initrd: 'Initrd',
-  ipxe_bin: 'iPXE binary',
-  other: 'Other',
-  flatcar_image: 'Flatcar image',
-  signature: 'Signature',
-}
-const KIND_COLORS: Readonly<Record<ArtifactKind, string>> = {
-  kernel: 'primary',
-  initrd: 'indigo',
-  ipxe_bin: 'teal',
-  other: 'grey',
-  flatcar_image: 'blue',
-  signature: 'blue-grey',
-}
+/** Expanded rows (update payloads show their Nebraska package values). */
+const expanded = ref<string[]>([])
 
 // Vuetify starts every group collapsed; open each group once when its header
 // first renders, so a later collapse by the operator sticks.
@@ -150,7 +142,8 @@ async function onDialogSave(values: ArtifactFormValues): Promise<void> {
     dialogOpen.value = false
   } catch (e: unknown) {
     if (e instanceof ApiError && e.reason === 'SIGNATURE_INVALID') {
-      dialogServerErrors.value = { signature: e.message }
+      // Pinned kinds fail on their declared hash; signed Flatcar files on the signature.
+      dialogServerErrors.value = { [values.sha256 ? 'sha256' : 'signature']: e.message }
     } else if (e instanceof ApiError && e.details) {
       dialogServerErrors.value = e.details
     }
@@ -188,7 +181,7 @@ async function onConfirmDelete(): Promise<void> {
 // --- Fetch Flatcar ---
 const fetchOpen = ref(false)
 const fetchError = ref<string | null>(null)
-const lastFetch = ref<FlatcarFetchResult | null>(null)
+const lastFetch = ref<FlatcarFetchResult | ComposeFetchResult | null>(null)
 
 function openFetch(): void {
   fetchError.value = null
@@ -204,6 +197,13 @@ async function onFetch(values: FlatcarFetchValues): Promise<void> {
     fetchError.value = e instanceof Error ? e.message : 'Fetch failed'
   }
 }
+
+// --- Fetch Compose / forget a Compose pin ---
+const { composeOpen, composeError, openComposeFetch, onComposeFetch } = useComposeFetch(
+  store,
+  lastFetch,
+)
+const { pinTarget, pinBusy, pinMessage, onConfirmDeletePin } = useComposePinDelete(store)
 
 onMounted(() => store.subscribeMediaVerify())
 onUnmounted(() => store.unsubscribeMediaVerify())
@@ -251,6 +251,15 @@ watch(error, (message) => {
             Fetch Flatcar
           </v-btn>
           <v-btn
+            class="mr-2"
+            data-testid="fetch-compose-btn"
+            prepend-icon="mdi-layers-plus"
+            variant="tonal"
+            @click="openComposeFetch"
+          >
+            Fetch Compose
+          </v-btn>
+          <v-btn
             class="mr-4"
             color="primary"
             data-testid="upload-btn"
@@ -264,6 +273,7 @@ watch(error, (message) => {
         <MediaVerifyProgress :events="mediaEvents" :last-fetch="lastFetch" />
 
         <v-data-table-server
+          v-model:expanded="expanded"
           :group-by="[{ key: 'group', order: 'asc' }]"
           :headers="artifactHeaders"
           item-value="id"
@@ -313,9 +323,28 @@ watch(error, (message) => {
               @click="copyHash(item.sha256)"
             />
           </template>
-          <template #[`item.actions`]="{ item }">
+          <template #[`item.actions`]="{ item, internalItem, isExpanded, toggleExpand }">
             <v-btn
-              v-if="item.os_family !== 'flatcar'"
+              v-if="item.kind === 'flatcar_update'"
+              :aria-expanded="isExpanded(internalItem)"
+              data-testid="update-package-btn"
+              :icon="isExpanded(internalItem) ? 'mdi-chevron-up' : 'mdi-package-variant-closed'"
+              size="small"
+              title="Nebraska package values"
+              variant="text"
+              @click="toggleExpand(internalItem)"
+            />
+            <v-btn
+              v-if="item.kind === 'compose_sysext'"
+              data-testid="delete-pin-btn"
+              icon="mdi-pin-off-outline"
+              size="small"
+              title="Forget the pinned hash"
+              variant="text"
+              @click="pinTarget = item"
+            />
+            <v-btn
+              v-if="item.os_family !== 'flatcar' && !PINNED_KINDS.includes(item.kind)"
               icon="mdi-swap-horizontal"
               size="small"
               title="Replace"
@@ -330,6 +359,13 @@ watch(error, (message) => {
               variant="text"
               @click="deleteTarget = item"
             />
+          </template>
+          <template #expanded-row="{ columns, item }">
+            <tr>
+              <td :colspan="columns.length">
+                <UpdatePackageCard :version="item.version" />
+              </td>
+            </tr>
           </template>
           <template #no-data>
             <div class="py-6 text-medium-emphasis">No boot files uploaded yet.</div>
@@ -417,6 +453,24 @@ watch(error, (message) => {
     :busy="fetching"
     :error-text="fetchError"
     @fetch="onFetch"
+  />
+
+  <ComposeFetchDialog
+    v-model="composeOpen"
+    :busy="fetching"
+    :error-text="composeError"
+    @fetch="onComposeFetch"
+  />
+
+  <ConfirmDialog
+    :busy="pinBusy"
+    confirm-color="red"
+    confirm-label="Forget pin"
+    :message="pinMessage"
+    :model-value="pinTarget !== null"
+    title="Forget Compose pin"
+    @confirm="onConfirmDeletePin"
+    @update:model-value="pinTarget = null"
   />
 
   <ConfirmDialog

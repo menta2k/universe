@@ -28,6 +28,9 @@ type SeedPayload struct {
 	// VerifyToken is the verify token issued for this install, reused on
 	// Ignition retries (research R12).
 	VerifyToken string `json:"verify_token,omitempty"`
+	// DataWipe carries the session's one-shot data-disk wipe (003) so the
+	// renderer needs no database read.
+	DataWipe bool `json:"data_wipe,omitempty"`
 }
 
 // Token purposes.

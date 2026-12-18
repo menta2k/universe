@@ -20,11 +20,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ArtifactService_ListArtifacts_FullMethodName  = "/netboot.v1.ArtifactService/ListArtifacts"
-	ArtifactService_ListTransfers_FullMethodName  = "/netboot.v1.ArtifactService/ListTransfers"
-	ArtifactService_GetArtifact_FullMethodName    = "/netboot.v1.ArtifactService/GetArtifact"
-	ArtifactService_DeleteArtifact_FullMethodName = "/netboot.v1.ArtifactService/DeleteArtifact"
-	ArtifactService_FetchFlatcar_FullMethodName   = "/netboot.v1.ArtifactService/FetchFlatcar"
+	ArtifactService_ListArtifacts_FullMethodName    = "/netboot.v1.ArtifactService/ListArtifacts"
+	ArtifactService_ListTransfers_FullMethodName    = "/netboot.v1.ArtifactService/ListTransfers"
+	ArtifactService_GetArtifact_FullMethodName      = "/netboot.v1.ArtifactService/GetArtifact"
+	ArtifactService_DeleteArtifact_FullMethodName   = "/netboot.v1.ArtifactService/DeleteArtifact"
+	ArtifactService_FetchFlatcar_FullMethodName     = "/netboot.v1.ArtifactService/FetchFlatcar"
+	ArtifactService_FetchCompose_FullMethodName     = "/netboot.v1.ArtifactService/FetchCompose"
+	ArtifactService_DeleteComposePin_FullMethodName = "/netboot.v1.ArtifactService/DeleteComposePin"
+	ArtifactService_GetUpdatePackage_FullMethodName = "/netboot.v1.ArtifactService/GetUpdatePackage"
 )
 
 // ArtifactServiceClient is the client API for ArtifactService service.
@@ -44,6 +47,16 @@ type ArtifactServiceClient interface {
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(ctx context.Context, in *FetchFlatcarRequest, opts ...grpc.CallOption) (*FetchFlatcarReply, error)
+	// FetchCompose mirrors a docker-compose sysext image, verifies it against
+	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+	// FetchFlatcar; progress arrives as media_verify events.
+	FetchCompose(ctx context.Context, in *FetchComposeRequest, opts ...grpc.CallOption) (*FetchComposeReply, error)
+	// DeleteComposePin removes a Compose version's pin; refused (409) while a
+	// profile references the version.
+	DeleteComposePin(ctx context.Context, in *ComposePinRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+	// for a mirrored Flatcar update payload (003).
+	GetUpdatePackage(ctx context.Context, in *UpdatePackageRequest, opts ...grpc.CallOption) (*UpdatePackage, error)
 }
 
 type artifactServiceClient struct {
@@ -104,6 +117,36 @@ func (c *artifactServiceClient) FetchFlatcar(ctx context.Context, in *FetchFlatc
 	return out, nil
 }
 
+func (c *artifactServiceClient) FetchCompose(ctx context.Context, in *FetchComposeRequest, opts ...grpc.CallOption) (*FetchComposeReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FetchComposeReply)
+	err := c.cc.Invoke(ctx, ArtifactService_FetchCompose_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *artifactServiceClient) DeleteComposePin(ctx context.Context, in *ComposePinRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, ArtifactService_DeleteComposePin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *artifactServiceClient) GetUpdatePackage(ctx context.Context, in *UpdatePackageRequest, opts ...grpc.CallOption) (*UpdatePackage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdatePackage)
+	err := c.cc.Invoke(ctx, ArtifactService_GetUpdatePackage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ArtifactServiceServer is the server API for ArtifactService service.
 // All implementations must embed UnimplementedArtifactServiceServer
 // for forward compatibility.
@@ -121,6 +164,16 @@ type ArtifactServiceServer interface {
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error)
+	// FetchCompose mirrors a docker-compose sysext image, verifies it against
+	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
+	// FetchFlatcar; progress arrives as media_verify events.
+	FetchCompose(context.Context, *FetchComposeRequest) (*FetchComposeReply, error)
+	// DeleteComposePin removes a Compose version's pin; refused (409) while a
+	// profile references the version.
+	DeleteComposePin(context.Context, *ComposePinRequest) (*emptypb.Empty, error)
+	// GetUpdatePackage returns the values Nebraska's "Add Package" form needs
+	// for a mirrored Flatcar update payload (003).
+	GetUpdatePackage(context.Context, *UpdatePackageRequest) (*UpdatePackage, error)
 	mustEmbedUnimplementedArtifactServiceServer()
 }
 
@@ -145,6 +198,15 @@ func (UnimplementedArtifactServiceServer) DeleteArtifact(context.Context, *GetAr
 }
 func (UnimplementedArtifactServiceServer) FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FetchFlatcar not implemented")
+}
+func (UnimplementedArtifactServiceServer) FetchCompose(context.Context, *FetchComposeRequest) (*FetchComposeReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FetchCompose not implemented")
+}
+func (UnimplementedArtifactServiceServer) DeleteComposePin(context.Context, *ComposePinRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteComposePin not implemented")
+}
+func (UnimplementedArtifactServiceServer) GetUpdatePackage(context.Context, *UpdatePackageRequest) (*UpdatePackage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetUpdatePackage not implemented")
 }
 func (UnimplementedArtifactServiceServer) mustEmbedUnimplementedArtifactServiceServer() {}
 func (UnimplementedArtifactServiceServer) testEmbeddedByValue()                         {}
@@ -257,6 +319,60 @@ func _ArtifactService_FetchFlatcar_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ArtifactService_FetchCompose_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FetchComposeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).FetchCompose(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_FetchCompose_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).FetchCompose(ctx, req.(*FetchComposeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ArtifactService_DeleteComposePin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ComposePinRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).DeleteComposePin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_DeleteComposePin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).DeleteComposePin(ctx, req.(*ComposePinRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ArtifactService_GetUpdatePackage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdatePackageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).GetUpdatePackage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_GetUpdatePackage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).GetUpdatePackage(ctx, req.(*UpdatePackageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ArtifactService_ServiceDesc is the grpc.ServiceDesc for ArtifactService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -283,6 +399,18 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchFlatcar",
 			Handler:    _ArtifactService_FetchFlatcar_Handler,
+		},
+		{
+			MethodName: "FetchCompose",
+			Handler:    _ArtifactService_FetchCompose_Handler,
+		},
+		{
+			MethodName: "DeleteComposePin",
+			Handler:    _ArtifactService_DeleteComposePin_Handler,
+		},
+		{
+			MethodName: "GetUpdatePackage",
+			Handler:    _ArtifactService_GetUpdatePackage_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -58,19 +58,22 @@ type FlatcarFetchConfig struct {
 	TempDir string
 	// Client overrides the HTTP client (tests); redirects stay HTTPS-only.
 	Client *http.Client
+	// Updates, when set, also mirrors each version's update payload (003).
+	Updates *UpdatePayloadConfig
 }
 
 // FlatcarFetcher downloads, verifies and stores a Flatcar release set
 // (research R2/R3): kernel, initrd and install image, each checked against
 // its detached signature before anything is stored.
 type FlatcarFetcher struct {
+	httpFetch
 	store    FlatcarStore
 	verifier SignatureVerifier
 	events   *biz.EventRecorder
-	client   *http.Client
 	base     string
 	tmp      string
 	log      *slog.Logger
+	updates  *UpdatePayloadConfig
 
 	mu       sync.Mutex
 	inflight map[string]bool // per-version single flight
@@ -90,15 +93,16 @@ func NewFlatcarFetcher(store FlatcarStore, verifier SignatureVerifier, events *b
 	if !strings.HasSuffix(base, "/amd64-usr") {
 		return nil, fmt.Errorf("flatcar base_url must point at an amd64-usr tree: %q", base)
 	}
-	client := &http.Client{Timeout: backgroundTimeout}
-	if cfg.Client != nil {
-		c := *cfg.Client
-		client = &c
+	if cfg.Updates != nil {
+		u := *cfg.Updates
+		if err := u.validate(); err != nil {
+			return nil, err
+		}
+		cfg.Updates = &u
 	}
-	client.CheckRedirect = httpsOnlyRedirects
 	return &FlatcarFetcher{
-		store: store, verifier: verifier, events: events, client: client, base: base,
-		tmp: cfg.TempDir, log: log, inflight: map[string]bool{},
+		httpFetch: newHTTPFetch(cfg.Client), store: store, verifier: verifier, events: events, base: base,
+		tmp: cfg.TempDir, log: log, inflight: map[string]bool{}, updates: cfg.Updates,
 	}, nil
 }
 
@@ -192,7 +196,7 @@ func (f *FlatcarFetcher) prepare(ctx context.Context, channel, version string) (
 	if err != nil {
 		return "", "", err
 	}
-	if ok {
+	if ok && !f.updateMissing(ctx, resolved) {
 		return resolved, StateAlreadyPresent, nil
 	}
 	if !f.claim(resolved) {
@@ -223,14 +227,32 @@ func (f *FlatcarFetcher) inFlight(version string) bool {
 	return f.inflight[version]
 }
 
-// download fetches and verifies every payload, then stores the set. Nothing
-// is stored unless all signatures verify.
+// download fetches and stores whatever version still lacks: the verified
+// install set, then (when enabled) the update payload.
 func (f *FlatcarFetcher) download(ctx context.Context, channel, version, by string) error {
 	dir, err := os.MkdirTemp(f.tmp, "flatcar-"+version+"-")
 	if err != nil {
 		return fmt.Errorf("flatcar temp dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	complete, err := f.store.FlatcarVersionComplete(ctx, version)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		if err := f.downloadSet(ctx, dir, channel, version, by); err != nil {
+			return err
+		}
+	}
+	if f.updateMissing(ctx, version) {
+		return f.fetchUpdatePayload(ctx, dir, channel, version, by)
+	}
+	return nil
+}
+
+// downloadSet fetches and verifies every payload, then stores the set.
+// Nothing is stored unless all signatures verify.
+func (f *FlatcarFetcher) downloadSet(ctx context.Context, dir, channel, version, by string) error {
 	base := f.channelBase(channel) + "/" + version + "/"
 	var imageSig []byte
 	for _, kind := range flatcarPayloads {
@@ -305,8 +327,21 @@ func (f *FlatcarFetcher) recordVerify(ctx context.Context, channel, version, fil
 	f.events.Record(ctx, biz.Event{Phase: biz.PhaseMediaVerify, Outcome: outcome, Detail: detail})
 }
 
+// httpFetch issues capped HTTPS downloads; redirects stay HTTPS-only.
+type httpFetch struct{ client *http.Client }
+
+func newHTTPFetch(base *http.Client) httpFetch {
+	client := &http.Client{Timeout: backgroundTimeout}
+	if base != nil {
+		c := *base
+		client = &c
+	}
+	client.CheckRedirect = httpsOnlyRedirects
+	return httpFetch{client: client}
+}
+
 // open issues a GET; any transport failure or non-200 is upstream-unavailable.
-func (f *FlatcarFetcher) open(ctx context.Context, url string) (io.ReadCloser, error) {
+func (f httpFetch) open(ctx context.Context, url string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -322,7 +357,7 @@ func (f *FlatcarFetcher) open(ctx context.Context, url string) (io.ReadCloser, e
 	return resp.Body, nil
 }
 
-func (f *FlatcarFetcher) get(ctx context.Context, url string, limit int64) ([]byte, error) {
+func (f httpFetch) get(ctx context.Context, url string, limit int64) ([]byte, error) {
 	body, err := f.open(ctx, url)
 	if err != nil {
 		return nil, err

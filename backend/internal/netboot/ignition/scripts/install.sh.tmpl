@@ -21,6 +21,9 @@ report_failure() {
 trap report_failure EXIT
 fail() { echo "netbootd: $*" >&2; exit 1; }
 {{template "diskid"}}
+{{- if .DataDisk}}
+{{template "preflight" .}}
+{{- end}}
 {{- if .ProdNetwork}}
 
 # Production NIC (research R5): the first physical NIC whose MAC differs from
@@ -42,6 +45,9 @@ dev=$(readlink -f "$DISK")
 id=$(disk_identity "$dev")
 [ -n "$id" ] || fail "cannot determine stable identity of $DISK"
 sed -i "s/__ROOT_DISK_ID__/$id/" "$TARGET"
+{{- if .DataDisk}}
+preflight_data_disk
+{{- end}}
 
 flatcar-install -d "$DISK" -V {{shq .Version}} -b {{shq .MirrorURL}} -i "$TARGET"
 udevadm settle

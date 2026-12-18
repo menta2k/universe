@@ -1,23 +1,18 @@
 <script setup lang="ts">
 /**
- * Live Flatcar download/verification feed for the Boot Files page: the last
- * fetch request's resolved version and state, then the `media_verify` events
- * (newest first) from the SSE stream, each marked verified or failed.
+ * Live download/verification feed for the Boot Files page (Flatcar files,
+ * update payloads and Compose images): the last fetch request's resolved
+ * version and state, then the `media_verify` events (newest first) from the
+ * SSE stream, each marked verified or failed.
  */
-import type { FlatcarFetchResult } from '../api/artifacts'
+import type { ComposeFetchResult, FlatcarFetchResult } from '../api/artifacts'
 import type { ProvisioningEvent } from '../api/types'
-import { describeMediaVerify } from '../utils/artifacts'
+import { describeLastFetch, describeMediaVerify } from '../utils/artifacts'
 
 defineProps<{
   events: readonly ProvisioningEvent[]
-  lastFetch: FlatcarFetchResult | null
+  lastFetch: FlatcarFetchResult | ComposeFetchResult | null
 }>()
-
-const STATE_TEXT: Readonly<Record<FlatcarFetchResult['state'], string>> = {
-  accepted: 'download started',
-  already_present: 'already stored',
-  in_progress: 'already downloading',
-}
 
 function formatTime(iso: string): string {
   const date = new Date(iso)
@@ -35,10 +30,10 @@ function formatTime(iso: string): string {
   >
     <div class="d-flex align-center ga-2 mb-1 text-subtitle-2">
       <v-icon icon="mdi-shield-check-outline" size="18" />
-      Flatcar downloads and verification
+      Downloads and verification
     </div>
     <div v-if="lastFetch" class="text-body-2 mb-1" data-testid="media-verify-last-fetch">
-      Flatcar {{ lastFetch.channel }} {{ lastFetch.version }}: {{ STATE_TEXT[lastFetch.state] }}
+      {{ describeLastFetch(lastFetch) }}
     </div>
     <div
       v-for="(event, index) in events"

@@ -33,6 +33,11 @@ const (
 	PhaseMediaVerify Phase = "media_verify"
 	// PhaseVerifyReport records a Flatcar first-boot verification result.
 	PhaseVerifyReport Phase = "verify_report"
+	// PhaseDataWipeArmed records an operator arming a machine's one-shot
+	// data-disk wipe (003).
+	PhaseDataWipeArmed Phase = "data_wipe_armed"
+	// PhaseDataWipeConsumed records a session consuming that wipe (003).
+	PhaseDataWipeConsumed Phase = "data_wipe_consumed"
 )
 
 // Outcome is the result of an event (event_outcome enum in SQL).
@@ -51,6 +56,23 @@ var validPhases = map[Phase]bool{
 	PhaseInstallReport: true, PhaseSessionCompleted: true, PhaseSessionFailed: true,
 	PhaseSessionStale: true, PhaseUnknownMachine: true, PhaseForeignDHCP: true,
 	PhaseConfigChange: true, PhaseMediaVerify: true, PhaseVerifyReport: true,
+	PhaseDataWipeArmed: true, PhaseDataWipeConsumed: true,
+}
+
+type actorCtxKey struct{}
+
+// WithActor attaches the acting operator's username to ctx, for attributing
+// events recorded by use cases (e.g. triggered_by on data wipes).
+func WithActor(ctx context.Context, username string) context.Context {
+	return context.WithValue(ctx, actorCtxKey{}, username)
+}
+
+// ActorFrom returns the acting operator's username, or "system".
+func ActorFrom(ctx context.Context) string {
+	if a, ok := ctx.Value(actorCtxKey{}).(string); ok && a != "" {
+		return a
+	}
+	return "system"
 }
 
 var validOutcomes = map[Outcome]bool{OutcomeOK: true, OutcomeError: true, OutcomeDenied: true}

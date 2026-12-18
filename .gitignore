@@ -18,6 +18,8 @@ backend/internal/webui/dist/*
 # Env / secrets
 .env
 .env.*
+!.env.example
+deploy/nebraska/.env
 *.pem
 *.key
 

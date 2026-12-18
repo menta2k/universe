@@ -7,6 +7,7 @@ import * as directives from 'vuetify/directives'
 import type { FlatcarProfileInput, UbuntuProfileInput } from '../../src/api/profiles'
 import type { Profile } from '../../src/api/types'
 import FlatcarFields from '../../src/components/FlatcarFields.vue'
+import FlatcarLifecycleFields from '../../src/components/FlatcarLifecycleFields.vue'
 import ProfileEditor from '../../src/components/ProfileEditor.vue'
 import UbuntuFields from '../../src/components/UbuntuFields.vue'
 
@@ -31,6 +32,17 @@ interface EditorVm {
       installDisk: string
       firewallAllow: string[]
       butaneExtra: string
+    }
+    lifecycle: {
+      dataDiskEnabled: boolean
+      dataFs: string
+      updateSource: string
+      updateGroup: string
+      rebootStrategy: string
+      windowStart: string
+      windowLength: string
+      composeVersion: string
+      composeStacks: string[]
     }
     keyboardLayout: string
     timezone: string
@@ -336,7 +348,21 @@ const UBUNTU_ONLY_KEYS = [
   'timezone',
 ] as const
 
-const FLATCAR_ONLY_KEYS = ['flatcar_version', 'install_disk', 'firewall_allow', 'butane_extra']
+const FLATCAR_ONLY_KEYS = [
+  'flatcar_version',
+  'install_disk',
+  'firewall_allow',
+  'butane_extra',
+  'update_source',
+  'update_group',
+  'reboot_strategy',
+  'window_start',
+  'window_length',
+  'data_disk_enabled',
+  'data_fs',
+  'compose_version',
+  'compose_stacks',
+]
 
 function flatcarProfile(): Profile {
   return {
@@ -350,6 +376,15 @@ function flatcarProfile(): Profile {
     install_disk: '/dev/nvme0n1',
     firewall_allow: ['tcp/6443'],
     butane_extra: 'variant: flatcar',
+    update_source: 'disabled',
+    update_group: 'canary',
+    reboot_strategy: 'off',
+    window_start: 'Sun 03:00',
+    window_length: '2h',
+    data_disk_enabled: true,
+    data_fs: 'xfs',
+    compose_version: '5.8.1',
+    compose_stacks: ['web'],
     keyboard_layout: '',
     keyboard_variant: '',
     locale: '',
@@ -552,5 +587,268 @@ describe('components/ProfileEditor (flatcar)', () => {
     expect(byTestId('field-firewall')?.closest('.v-input')?.textContent).toContain(
       'port out of range',
     )
+  })
+})
+
+describe('components/ProfileEditor (flatcar lifecycle)', () => {
+  let wrapper: ReturnType<typeof mountEditor> | null = null
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('visualViewport', new EventTarget())
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    vi.unstubAllGlobals()
+  })
+
+  async function mountFlatcar(props: Parameters<typeof mountEditor>[0] = {}) {
+    wrapper = mountEditor(props)
+    const vm = wrapper.vm as unknown as EditorVm
+    vm.form.osFamily = 'flatcar'
+    vm.form.name = 'k8s-node'
+    vm.form.sshKeys = ['ssh-ed25519 AAAA']
+    await wrapper.vm.$nextTick()
+    return { w: wrapper, vm }
+  }
+
+  function lifecycleErrors(w: NonNullable<typeof wrapper>): Record<string, readonly string[]> {
+    return w.findComponent(FlatcarLifecycleFields).props('errors') as Record<
+      string,
+      readonly string[]
+    >
+  }
+
+  // --- T022: Data disk ---
+  it('shows the Data disk section only for Flatcar', async () => {
+    wrapper = mountEditor()
+    expect(byTestId('section-data-disk')).toBeNull()
+    expect(wrapper.findComponent(FlatcarLifecycleFields).exists()).toBe(false)
+
+    const vm = wrapper.vm as unknown as EditorVm
+    vm.form.osFamily = 'flatcar'
+    await wrapper.vm.$nextTick()
+    expect(byTestId('section-data-disk')).not.toBeNull()
+    expect(byTestId('field-data-disk-enabled')).not.toBeNull()
+  })
+
+  it('defaults the data filesystem to ext4 and shows it once the data disk is enabled', async () => {
+    const { w, vm } = await mountFlatcar()
+    expect(vm.form.lifecycle.dataDiskEnabled).toBe(false)
+    expect(vm.form.lifecycle.dataFs).toBe('ext4')
+    expect(byTestId('field-data-fs')).toBeNull()
+
+    vm.form.lifecycle.dataDiskEnabled = true
+    await w.vm.$nextTick()
+    expect(byTestId('field-data-fs')?.closest('.v-input')?.textContent).toContain('ext4')
+
+    vm.submit()
+    await w.vm.$nextTick()
+    const values = w.emitted('save')?.[0]?.[0] as FlatcarProfileInput
+    expect(values).toMatchObject({ data_disk_enabled: true, data_fs: 'ext4' })
+  })
+
+  it('loads the lifecycle fields when editing a Flatcar profile', async () => {
+    wrapper = mountEditor({ mode: 'edit' as const, initial: flatcarProfile() })
+    await wrapper.vm.$nextTick()
+    const vm = wrapper.vm as unknown as EditorVm
+    expect(vm.form.lifecycle).toEqual({
+      dataDiskEnabled: true,
+      dataFs: 'xfs',
+      updateSource: 'disabled',
+      updateGroup: 'canary',
+      rebootStrategy: 'off',
+      windowStart: 'Sun 03:00',
+      windowLength: '2h',
+      composeVersion: '5.8.1',
+      composeStacks: ['web'],
+    })
+  })
+
+  // --- T041: Updates & maintenance ---
+  it('renders the Updates & maintenance section with a source select', async () => {
+    const { w } = await mountFlatcar()
+    expect(byTestId('section-updates')?.textContent).toContain('Updates & maintenance')
+    const source = w
+      .findAllComponents({ name: 'VSelect' })
+      .find((c) => c.attributes('data-testid') === 'field-update-source')
+    expect(source).toBeDefined()
+    const items = source?.props('items') as { value: string }[]
+    expect(items.map((i) => i.value)).toEqual(['default', 'internal', 'public', 'disabled'])
+    expect(source?.props('modelValue')).toBe('default')
+  })
+
+  it('notes that a public update source needs internet access', async () => {
+    const { w, vm } = await mountFlatcar()
+    expect(byTestId('public-source-note')).toBeNull()
+
+    vm.form.lifecycle.updateSource = 'public'
+    await w.vm.$nextTick()
+    expect(byTestId('public-source-note')?.textContent).toMatch(
+      /update source is public: hosts need internet access/i,
+    )
+  })
+
+  it('validates the window start and length as a pair', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.lifecycle.windowStart = 'Sun 03:00'
+    vm.submit()
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.window_length).toMatch(/required/i)
+    expect(byTestId('field-window-length')?.closest('.v-input')?.textContent).toMatch(/required/i)
+
+    vm.form.lifecycle.windowStart = ''
+    vm.form.lifecycle.windowLength = '2h'
+    await w.vm.$nextTick()
+    expect(vm.localErrors.window_start).toMatch(/required/i)
+
+    vm.form.lifecycle.windowStart = 'Sun 03:00'
+    vm.form.lifecycle.windowLength = '10m'
+    await w.vm.$nextTick()
+    expect(vm.localErrors.window_length).toMatch(/30m and 168h/)
+  })
+
+  it('emits the update and window settings in the Flatcar payload', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.lifecycle.updateSource = 'internal'
+    vm.form.lifecycle.updateGroup = ' canary '
+    vm.form.lifecycle.rebootStrategy = 'off'
+    vm.form.lifecycle.windowStart = 'thu 04:00'
+    vm.form.lifecycle.windowLength = '90m'
+    vm.submit()
+    await w.vm.$nextTick()
+
+    const values = w.emitted('save')?.[0]?.[0] as FlatcarProfileInput
+    expect(values).toMatchObject({
+      update_source: 'internal',
+      update_group: 'canary',
+      reboot_strategy: 'off',
+      window_start: 'thu 04:00',
+      window_length: '90m',
+      compose_version: '',
+      compose_stacks: [],
+    })
+  })
+
+  it('sends an empty update source for the default', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.submit()
+    await w.vm.$nextTick()
+    const values = w.emitted('save')?.[0]?.[0] as FlatcarProfileInput
+    expect(values.update_source).toBe('')
+    expect(values.reboot_strategy).toBe('reboot')
+  })
+
+  it('shows server errors on the update source and window fields', async () => {
+    const { w } = await mountFlatcar({
+      serverErrors: {
+        update_source: 'internal update server is not configured',
+        window_length: 'must be between 30m and 168h',
+      },
+    })
+    expect(lifecycleErrors(w).update_source).toEqual(['internal update server is not configured'])
+    expect(byTestId('field-update-source')?.closest('.v-input')?.textContent).toContain(
+      'internal update server is not configured',
+    )
+    expect(lifecycleErrors(w).window_length).toEqual(['must be between 30m and 168h'])
+  })
+
+  // --- T056: Compose ---
+  it('feeds the Compose version select from the mirrored versions', async () => {
+    const { w, vm } = await mountFlatcar({ composeVersions: ['5.8.1', '5.7.0'] })
+    const select = w
+      .findAllComponents({ name: 'VSelect' })
+      .find((c) => c.attributes('data-testid') === 'field-compose-version')
+    expect(select?.props('items')).toEqual(['5.8.1', '5.7.0'])
+    expect(select?.props('modelValue')).toBeNull()
+
+    select?.vm.$emit('update:modelValue', '5.7.0')
+    await w.vm.$nextTick()
+    expect(vm.form.lifecycle.composeVersion).toBe('5.7.0')
+
+    select?.vm.$emit('update:modelValue', null)
+    await w.vm.$nextTick()
+    expect(vm.form.lifecycle.composeVersion).toBe('')
+  })
+
+  it('keeps a stored Compose version selectable even if it is no longer mirrored', async () => {
+    wrapper = mountEditor({
+      mode: 'edit' as const,
+      initial: flatcarProfile(),
+      composeVersions: ['5.9.0'],
+    })
+    await wrapper.vm.$nextTick()
+    const select = wrapper
+      .findAllComponents({ name: 'VSelect' })
+      .find((c) => c.attributes('data-testid') === 'field-compose-version')
+    expect(select?.props('items')).toEqual(['5.8.1', '5.9.0'])
+  })
+
+  it('trims the stacks from the combobox and emits them with the Compose version', async () => {
+    const { w, vm } = await mountFlatcar({ composeVersions: ['5.8.1'] })
+    const combo = w
+      .findAllComponents({ name: 'VCombobox' })
+      .find((c) => c.attributes('data-testid') === 'field-compose-stacks')
+    combo?.vm.$emit('update:modelValue', [' web ', 'db', ''])
+    vm.form.lifecycle.composeVersion = '5.8.1'
+    await w.vm.$nextTick()
+    expect(vm.form.lifecycle.composeStacks).toEqual(['web', 'db'])
+
+    vm.submit()
+    await w.vm.$nextTick()
+    const values = w.emitted('save')?.[0]?.[0] as FlatcarProfileInput
+    expect(values).toMatchObject({ compose_version: '5.8.1', compose_stacks: ['web', 'db'] })
+  })
+
+  it('reports invalid and duplicate stacks locally with their index', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.lifecycle.composeVersion = '5.8.1'
+    vm.form.lifecycle.composeStacks = ['web', 'Bad Name', 'web']
+    vm.submit()
+    await w.vm.$nextTick()
+
+    expect(w.emitted('save')).toBeUndefined()
+    expect(vm.localErrors['compose_stacks[1]']).toMatch(/lowercase/)
+    expect(vm.localErrors['compose_stacks[2]']).toMatch(/duplicate/i)
+    const stacks = lifecycleErrors(w).compose_stacks.join(' | ')
+    expect(stacks).toContain('Bad Name: ')
+    expect(stacks).toMatch(/web: Duplicate/)
+  })
+
+  it('requires a Compose version for stacks', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.lifecycle.composeStacks = ['web']
+    vm.submit()
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.compose_stacks).toMatch(/Compose version/)
+  })
+
+  it('maps server compose_stacks[n] and compose_version errors onto the Compose fields', async () => {
+    wrapper = mountEditor({
+      mode: 'edit' as const,
+      initial: { ...flatcarProfile(), compose_stacks: ['web', 'db'] },
+      serverErrors: {
+        'compose_stacks[1]': 'duplicate',
+        compose_stacks: 'requires compose_version',
+        compose_version: 'not mirrored; available: 5.8.1, 5.7.0',
+      },
+    })
+    await wrapper.vm.$nextTick()
+    const errors = lifecycleErrors(wrapper)
+    expect(errors.compose_stacks).toEqual(['requires compose_version', 'db: duplicate'])
+    expect(errors.compose_version).toEqual(['not mirrored; available: 5.8.1, 5.7.0'])
+    expect(byTestId('field-compose-stacks')?.closest('.v-input')?.textContent).toContain(
+      'db: duplicate',
+    )
+  })
+
+  it('notes that published container ports bypass firewall_allow', async () => {
+    await mountFlatcar()
+    expect(byTestId('compose-ports-note')?.textContent).toMatch(/bypass\s+firewall_allow/)
   })
 })

@@ -44,13 +44,7 @@ type ignCfg struct {
 		} `json:"users"`
 	} `json:"passwd"`
 	Storage struct {
-		Files []struct {
-			Path     string `json:"path"`
-			Mode     int    `json:"mode"`
-			Contents struct {
-				Source string `json:"source"`
-			} `json:"contents"`
-		} `json:"files"`
+		Files []ignFile `json:"files"`
 	} `json:"storage"`
 	Systemd struct {
 		Units []struct {
@@ -260,4 +254,74 @@ func TestRenderRejectsBadInput(t *testing.T) {
 			t.Errorf("%s: err=%v out=%d bytes", name, err, len(out))
 		}
 	}
+}
+
+// TestRenderMatches002Baseline is the SC-008 regression (T040): a profile
+// with no lifecycle fields renders exactly the 002 config, apart from the
+// added /etc/flatcar/update.conf and the update_conf check in verify.sh.
+func TestRenderMatches002Baseline(t *testing.T) {
+	named := baseInput()
+	named.Machine.InstallNetwork = biz.InstallNetwork{}
+	named.Profile.InstallUsername, named.Profile.InstallPasswordHash = "ops", "$6$salt$hash"
+	for name, in := range map[string]Input{
+		"install_core_static": baseInput(), "install_user_password_dhcp": named,
+	} {
+		out, err := RenderInstall(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(filepath.Join("testdata", "baseline_002", name+".golden.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotInstall, wantInstall := parseIgn(t, out), parseIgn(t, string(want))
+		gs, _ := gotInstall.file(t, installScriptPath)
+		ws, _ := wantInstall.file(t, installScriptPath)
+		if gs != ws {
+			t.Errorf("%s: install.sh changed", name)
+		}
+		gt, _ := gotInstall.file(t, targetPath)
+		wt, _ := wantInstall.file(t, targetPath)
+		got, base := parseIgn(t, gt), parseIgn(t, wt)
+		gv, _ := got.file(t, verifyScriptPath)
+		wv, _ := base.file(t, verifyScriptPath)
+		for _, line := range strings.Split(wv, "\n") {
+			if !strings.Contains(gv, line) {
+				t.Errorf("%s: verify.sh lost line %q", name, line)
+			}
+		}
+		if !strings.Contains(gv, "add update_conf") {
+			t.Errorf("%s: verify.sh lacks update_conf", name)
+		}
+		got.Storage.Files = withoutFiles(got.Storage.Files, updateConfPath, verifyScriptPath)
+		base.Storage.Files = withoutFiles(base.Storage.Files, verifyScriptPath)
+		g, _ := json.Marshal(got)
+		w, _ := json.Marshal(base)
+		if string(g) != string(w) {
+			t.Errorf("%s: target config differs from 002 beyond update.conf and verify.sh:\n%s\n%s", name, g, w)
+		}
+	}
+}
+
+// ignFile is one storage.files entry of a parsed config.
+type ignFile struct {
+	Path     string `json:"path"`
+	Mode     int    `json:"mode"`
+	Contents struct {
+		Source string `json:"source"`
+	} `json:"contents"`
+}
+
+func withoutFiles(files []ignFile, drop ...string) []ignFile {
+	out := make([]ignFile, 0, len(files))
+	for _, f := range files {
+		keep := true
+		for _, d := range drop {
+			keep = keep && f.Path != d
+		}
+		if keep {
+			out = append(out, f)
+		}
+	}
+	return out
 }

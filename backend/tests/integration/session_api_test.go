@@ -40,7 +40,7 @@ func TestSessionServiceTimeline(t *testing.T) {
 		Phase: biz.PhaseIPXEScript, Outcome: biz.OutcomeOK})
 	events.Record(ctx, biz.Event{SessionID: armed.ActiveSessionID, MachineMAC: m.MAC,
 		Phase: biz.PhaseSeedServed, Outcome: biz.OutcomeOK})
-	if err := sessionsUC.ReportInstall(ctx, armed.ActiveSessionID, "ok", ""); err != nil {
+	if err := sessionsUC.ReportInstall(ctx, armed.ActiveSessionID, biz.InstallReport{Status: "ok", LogTail: ""}); err != nil {
 		t.Fatal(err)
 	}
 

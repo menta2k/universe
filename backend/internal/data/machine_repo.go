@@ -22,13 +22,15 @@ func NewMachineRepo(d *Data) *MachineRepo { return &MachineRepo{data: d} }
 
 const machineCols = `id, mac::text, name, firmware, coalesce(profile_id::text,''),
 	coalesce(host(reservation_ip),''), provision_state, notes, network_config,
-	install_network, created_at, updated_at`
+	install_network, data_disk, window_start_override, wipe_data_next_install,
+	created_at, updated_at`
 
 func scanMachine(row pgx.Row) (*biz.Machine, error) {
 	var m biz.Machine
 	var network, installNet []byte
 	err := row.Scan(&m.ID, &m.MAC, &m.Name, &m.Firmware, &m.ProfileID,
-		&m.ReservationIP, &m.State, &m.Notes, &network, &installNet, &m.CreatedAt, &m.UpdatedAt)
+		&m.ReservationIP, &m.State, &m.Notes, &network, &installNet,
+		&m.DataDisk, &m.WindowStartOverride, &m.WipeDataNextInstall, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}
@@ -112,10 +114,12 @@ func (r *MachineRepo) Create(ctx context.Context, m *biz.Machine) (*biz.Machine,
 		return nil, fmt.Errorf("marshal machine install network: %w", err)
 	}
 	created, err := scanMachine(r.data.Pool.QueryRow(ctx,
-		`INSERT INTO machines (mac, name, firmware, profile_id, reservation_ip, provision_state, notes, network_config, install_network)
-		 VALUES ($1::macaddr, $2, $3, NULLIF($4,'')::uuid, NULLIF($5,'')::inet, $6, $7, $8, $9)
+		`INSERT INTO machines (mac, name, firmware, profile_id, reservation_ip, provision_state, notes,
+		   network_config, install_network, data_disk, window_start_override)
+		 VALUES ($1::macaddr, $2, $3, NULLIF($4,'')::uuid, NULLIF($5,'')::inet, $6, $7, $8, $9, $10, $11)
 		 RETURNING `+machineCols,
-		m.MAC, m.Name, string(m.Firmware), m.ProfileID, m.ReservationIP, string(m.State), m.Notes, network, installNet))
+		m.MAC, m.Name, string(m.Firmware), m.ProfileID, m.ReservationIP, string(m.State), m.Notes, network, installNet,
+		m.DataDisk, m.WindowStartOverride))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"machines_mac_key":            "mac already registered",
@@ -165,9 +169,25 @@ func (r *MachineRepo) Update(ctx context.Context, id string, u biz.MachineUpdate
 		}
 		set = append(set, "install_network = "+arg(installNet))
 	}
+	set = append(set, lifecycleSetters(u, arg)...)
 	return scanMachine(r.data.Pool.QueryRow(ctx,
 		"UPDATE machines SET "+strings.Join(set, ", ")+" WHERE id = $1 RETURNING "+machineCols,
 		args...))
+}
+
+// lifecycleSetters adds the 003 machine columns to an UPDATE.
+func lifecycleSetters(u biz.MachineUpdate, arg func(any) string) []string {
+	var set []string
+	if u.DataDisk != nil {
+		set = append(set, "data_disk = "+arg(*u.DataDisk))
+	}
+	if u.WindowStartOverride != nil {
+		set = append(set, "window_start_override = "+arg(*u.WindowStartOverride))
+	}
+	if u.WipeDataNextInstall != nil {
+		set = append(set, "wipe_data_next_install = "+arg(*u.WipeDataNextInstall))
+	}
+	return set
 }
 
 func (r *MachineRepo) Delete(ctx context.Context, id string) error {

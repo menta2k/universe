@@ -74,6 +74,16 @@ message Profile {
   string install_disk = 25;    // flatcar: target disk, default /dev/sda
   string butane_extra = 26;    // flatcar: optional Butane merged into the target config
   repeated string firewall_allow = 27; // flatcar: extra inbound ports, e.g. tcp/6443
+  // Flatcar lifecycle (003-flatcar-lifecycle); defaults on Ubuntu profiles.
+  string update_source = 28; // "" (default: internal if configured, else disabled) | internal | public | disabled
+  string update_group = 29; // "" = the profile channel
+  string reboot_strategy = 30; // reboot | off ; "" = reboot
+  string window_start = 31; // "Thu 04:00" | "04:00" | "" (no window)
+  string window_length = 32; // Go duration, set iff window_start is
+  bool data_disk_enabled = 33;
+  string data_fs = 34; // ext4 | xfs ; "" = ext4
+  string compose_version = 35; // "" = no Compose
+  repeated string compose_stacks = 36;
 }
 
 message ProfileInput {
@@ -104,6 +114,16 @@ message ProfileInput {
   string install_disk = 21;
   string butane_extra = 22;
   repeated string firewall_allow = 23;
+  // Flatcar lifecycle (003-flatcar-lifecycle); defaults on Ubuntu profiles.
+  string update_source = 24; // "" (default: internal if configured, else disabled) | internal | public | disabled
+  string update_group = 25; // "" = the profile channel
+  string reboot_strategy = 26; // reboot | off ; "" = reboot
+  string window_start = 27; // "Thu 04:00" | "04:00" | "" (no window)
+  string window_length = 28; // Go duration, set iff window_start is
+  bool data_disk_enabled = 29;
+  string data_fs = 30; // ext4 | xfs ; "" = ext4
+  string compose_version = 31; // "" = no Compose
+  repeated string compose_stacks = 32;
 }
 
 message GetProfileRequest {

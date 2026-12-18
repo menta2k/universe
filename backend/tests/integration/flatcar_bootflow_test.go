@@ -132,7 +132,7 @@ func (fs *flatcarStack) report(t *testing.T, token string, form url.Values) int 
 func (fs *flatcarStack) verify(t *testing.T, token string, failCheck string) int {
 	t.Helper()
 	var checks []string
-	for _, n := range []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname", "prod_address"} {
+	for _, n := range []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname", "prod_address", "update_conf"} {
 		ok := "true"
 		if n == failCheck {
 			ok = "false"

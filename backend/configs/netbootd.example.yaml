@@ -78,6 +78,17 @@ boot_files:
     pinned: []                   # e.g. [{channel: stable, version: "4757.2.5"}]
     base_url: ""                 # default https://{channel}.release.flatcar-linux.net/amd64-usr
     signing_key_file: ""         # default: embedded key F88CFEDE…0593B34A
+    # 003-flatcar-lifecycle: OS updates via a self-hosted Nebraska (deploy/nebraska).
+    update_server_url: ""        # e.g. http://nebraska.lan:8000/v1/update/ ; empty = internal source unavailable
+    package_dir: ""              # Nebraska's -flatcar-packages-path; verified payloads are published here
+    fetch_update_payloads: true  # also mirror each release's update payload (SHA-256 pinned)
+
+  # docker-compose systemd-sysext images (003). No upstream signatures: the
+  # published SHA-256 is trusted on first fetch and pinned per version.
+  compose:
+    auto_fetch: false
+    versions: []                 # e.g. ["5.8.1"]
+    base_url: ""                 # default https://extensions.flatcar.org/extensions/docker-compose/
 
 boot:
   debug: false                   # adds flatcar.autologin to Flatcar kernel cmdlines

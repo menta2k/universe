@@ -5,6 +5,8 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
+import ComposeFetchDialog from '../../src/components/ComposeFetchDialog.vue'
+import ConfirmDialog from '../../src/components/ConfirmDialog.vue'
 import FlatcarFetchDialog from '../../src/components/FlatcarFetchDialog.vue'
 import BootFilesPage from '../../src/pages/BootFilesPage.vue'
 
@@ -222,5 +224,247 @@ describe('pages/BootFilesPage (flatcar)', () => {
     wrapper = null
 
     expect(source.closed).toBe(true)
+  })
+})
+
+describe('pages/BootFilesPage (flatcar updates and compose)', () => {
+  const fetchMock = vi.fn()
+  const writeText = vi.fn()
+  let wrapper: ReturnType<typeof mountPage> | null = null
+
+  const lifecycleRows = [
+    ...rows,
+    {
+      ...base,
+      id: 'u1',
+      kind: 'flatcar_update',
+      os_family: 'flatcar',
+      release: 'stable',
+      version: '4081.2.0',
+      filename: 'flatcar_production_update.gz',
+    },
+    {
+      ...base,
+      id: 'c1',
+      kind: 'compose_sysext',
+      os_family: '',
+      release: '',
+      version: '5.8.1',
+      filename: 'docker-compose-5.8.1-x86-64.raw',
+    },
+  ]
+
+  const updatePackage = {
+    version: '4081.2.0',
+    channel: 'stable',
+    url: 'http://netboot.lan:8080/flatcar/update/',
+    filename: 'flatcar-amd64-4081.2.0.gz',
+    size: '471859200',
+    hash: 'c2hhMS1iYXNlNjQ=',
+    sha256: 'c2hhMjU2LWJhc2U2NA==',
+    published: true,
+  }
+
+  type Route = (url: string, init?: RequestInit) => Response | undefined
+  let route: Route = () => undefined
+
+  function ok(data: unknown): Response {
+    return jsonResponse({ success: true, data, error: null })
+  }
+
+  function fail(status: number, reason: string, message: string): Response {
+    return jsonResponse({ success: false, data: null, error: { reason, message } }, status)
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    setActivePinia(createPinia())
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('visualViewport', new EventTarget())
+    vi.stubGlobal('EventSource', MockEventSource)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    writeText.mockResolvedValue(undefined)
+    MockEventSource.instances = []
+    route = () => undefined
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      Promise.resolve(
+        route(url, init) ??
+          (url.includes('update-packages')
+            ? ok(updatePackage)
+            : jsonResponse({
+                success: true,
+                data: {
+                  artifacts: lifecycleRows,
+                  meta: { total: String(lifecycleRows.length), page: 1, page_size: 10 },
+                },
+                error: null,
+              })),
+      ),
+    )
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    fetchMock.mockReset()
+    writeText.mockReset()
+    vi.unstubAllGlobals()
+  })
+
+  function calls(fragment: string): [string, RequestInit | undefined][] {
+    return fetchMock.mock.calls.filter(([url]) => String(url).includes(fragment)) as [
+      string,
+      RequestInit | undefined,
+    ][]
+  }
+
+  it('shows the "Flatcar updates" and "Compose" groups', async () => {
+    wrapper = mountPage()
+    await flushPromises()
+    const groups = [...document.querySelectorAll('[data-testid="artifact-group"]')].map(
+      (el) => el.textContent,
+    )
+    expect(groups).toContain('Flatcar updates')
+    expect(groups).toContain('Compose')
+    expect(document.body.textContent).toContain('Update payload')
+    expect(document.body.textContent).toContain('Compose sysext')
+  })
+
+  it('expands an update payload to show the Nebraska registration values with copy buttons', async () => {
+    wrapper = mountPage()
+    await flushPromises()
+    expect(calls('update-packages')).toHaveLength(0)
+
+    await wrapper.get('[data-testid="update-package-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(calls('update-packages')[0][0]).toBe('/api/v1/artifacts/update-packages/4081.2.0')
+    const card = wrapper.get('[data-testid="update-package"]')
+    expect(card.get('[data-testid="package-url"]').text()).toContain(updatePackage.url)
+    expect(card.get('[data-testid="package-filename"]').text()).toContain(
+      'flatcar-amd64-4081.2.0.gz',
+    )
+    expect(card.get('[data-testid="package-size"]').text()).toContain('471859200')
+    expect(card.get('[data-testid="package-hash"]').text()).toContain(updatePackage.hash)
+    expect(card.get('[data-testid="package-sha256"]').text()).toContain(updatePackage.sha256)
+    expect(card.get('[data-testid="package-published"]').text()).toBe('published')
+
+    for (const key of ['version', 'channel', 'url', 'filename', 'size', 'hash', 'sha256'])
+      expect(card.find(`[data-testid="copy-package-${key}"]`).exists(), key).toBe(true)
+
+    await card.get('[data-testid="copy-package-hash"]').trigger('click')
+    await card.get('[data-testid="copy-package-size"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(updatePackage.hash)
+    expect(writeText).toHaveBeenCalledWith('471859200')
+  })
+
+  it('shows an error in the package card when the values cannot be loaded', async () => {
+    route = (url) =>
+      url.includes('update-packages') ? fail(404, 'NOT_FOUND', 'no such payload') : undefined
+    wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="update-package-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="update-package"]').text()).toContain('no such payload')
+  })
+
+  it('Fetch Compose posts the version and reports the state', async () => {
+    route = (url) =>
+      url.includes('compose:fetch')
+        ? ok({ version: '5.8.1', state: 'accepted', sha256: '' })
+        : undefined
+    wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="fetch-compose-btn"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.findComponent(ComposeFetchDialog)
+    expect(dialog.props('modelValue')).toBe(true)
+    const vm = dialog.vm as unknown as { form: { version: string }; submit: () => void }
+    vm.form.version = '5.8.1'
+    vm.submit()
+    await flushPromises()
+
+    const [, init] = calls('compose:fetch')[0]
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(init?.body as string)).toEqual({ version: '5.8.1' })
+    expect(dialog.props('modelValue')).toBe(false)
+    expect(wrapper.get('[data-testid="media-verify-last-fetch"]').text()).toBe(
+      'Compose 5.8.1: download started',
+    )
+  })
+
+  it('Fetch Compose rejects a malformed version without calling the API', async () => {
+    wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="fetch-compose-btn"]').trigger('click')
+    const vm = wrapper.findComponent(ComposeFetchDialog).vm as unknown as {
+      form: { version: string }
+      submit: () => void
+    }
+    vm.form.version = 'latest'
+    vm.submit()
+    await flushPromises()
+    expect(calls('compose:fetch')).toHaveLength(0)
+    expect(document.body.textContent).toContain('x.y.z')
+  })
+
+  it('Fetch Compose shows a hash mismatch and keeps the dialog open', async () => {
+    route = (url) =>
+      url.includes('compose:fetch') ? fail(400, 'SIGNATURE_INVALID', 'hash mismatch') : undefined
+    wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="fetch-compose-btn"]').trigger('click')
+    const dialog = wrapper.findComponent(ComposeFetchDialog)
+    ;(dialog.vm as unknown as { form: { version: string } }).form.version = '5.8.1'
+    ;(dialog.vm as unknown as { submit: () => void }).submit()
+    await flushPromises()
+
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.props('errorText')).toMatch(/^Hash mismatch/)
+    expect(document.querySelector('[data-testid="compose-fetch-error"]')?.textContent).toContain(
+      'Hash mismatch',
+    )
+  })
+
+  it('forgets a Compose pin after confirmation and explains a 409', async () => {
+    route = (url, init) =>
+      url.includes('compose-pins') && init?.method === 'DELETE'
+        ? fail(409, 'CONFLICT', 'in use')
+        : undefined
+    wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="delete-pin-btn"]').trigger('click')
+    await flushPromises()
+    const confirm = wrapper
+      .findAllComponents(ConfirmDialog)
+      .find((c) => c.props('title') === 'Forget Compose pin')
+    expect(confirm?.props('modelValue')).toBe(true)
+    expect(confirm?.props('message')).toContain('5.8.1')
+
+    confirm?.vm.$emit('confirm')
+    await flushPromises()
+    expect(calls('compose-pins/5.8.1')[0][1]?.method).toBe('DELETE')
+    expect(document.body.textContent).toContain('a profile uses Compose 5.8.1')
+  })
+
+  it('closes the pin confirmation once the pin is forgotten', async () => {
+    route = (url, init) =>
+      url.includes('compose-pins') && init?.method === 'DELETE' ? ok({}) : undefined
+    wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="delete-pin-btn"]').trigger('click')
+    const confirm = wrapper
+      .findAllComponents(ConfirmDialog)
+      .find((c) => c.props('title') === 'Forget Compose pin')
+    confirm?.vm.$emit('confirm')
+    await flushPromises()
+    expect(confirm?.props('modelValue')).toBe(false)
   })
 })

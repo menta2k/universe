@@ -60,6 +60,7 @@ interface WireSession {
   readonly started_at?: string
   readonly ended_at?: string | null
   readonly failure_phase?: string | null
+  readonly data_wipe_requested?: boolean
 }
 
 interface WireTimelineEntry {
@@ -118,6 +119,7 @@ function normalizeSession(wire: WireSession): ProvisioningSession {
     started_at: wire.started_at ?? '',
     ended_at: wire.ended_at ?? null,
     failure_phase: wire.failure_phase ?? null,
+    data_wipe_requested: wire.data_wipe_requested ?? false,
   }
 }
 

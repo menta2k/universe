@@ -34,7 +34,7 @@ func TestReportInstallSuccess(t *testing.T) {
 	sessionUC, machineUC, sessions, machines := newSessionUC(t)
 	armed := armMachine(t, machineUC)
 
-	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, "ok", ""); err != nil {
+	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "ok", LogTail: ""}); err != nil {
 		t.Fatalf("report: %v", err)
 	}
 	sess, err := sessions.GetByID(context.Background(), armed.ActiveSessionID)
@@ -52,7 +52,7 @@ func TestReportInstallSuccess(t *testing.T) {
 		t.Errorf("machine state = %s, want installed", m.State)
 	}
 	// Idempotent: a second report must not error or change state.
-	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, "error", ""); err != nil {
+	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "error", LogTail: ""}); err != nil {
 		t.Fatalf("second report: %v", err)
 	}
 	sess2, _ := sessions.GetByID(context.Background(), armed.ActiveSessionID)
@@ -65,7 +65,7 @@ func TestReportInstallFailure(t *testing.T) {
 	sessionUC, machineUC, sessions, machines := newSessionUC(t)
 	armed := armMachine(t, machineUC)
 
-	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, "error", "curtin: disk not found"); err != nil {
+	if err := sessionUC.ReportInstall(context.Background(), armed.ActiveSessionID, InstallReport{Status: "error", LogTail: "curtin: disk not found"}); err != nil {
 		t.Fatalf("report: %v", err)
 	}
 	sess, _ := sessions.GetByID(context.Background(), armed.ActiveSessionID)
@@ -80,7 +80,7 @@ func TestReportInstallFailure(t *testing.T) {
 
 func TestReportInstallUnknownSession(t *testing.T) {
 	sessionUC, _, _, _ := newSessionUC(t)
-	if err := sessionUC.ReportInstall(context.Background(), "nope", "ok", ""); err == nil {
+	if err := sessionUC.ReportInstall(context.Background(), "nope", InstallReport{Status: "ok", LogTail: ""}); err == nil {
 		t.Error("unknown session must error")
 	}
 }

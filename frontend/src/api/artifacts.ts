@@ -1,7 +1,9 @@
 /**
  * ArtifactService client: boot-file CRUD (kernel, initrd, iPXE binaries,
- * Flatcar images and signatures), the Flatcar fetch trigger, plus
- * TFTP/HTTP transfer activity. Uploads and replacements are raw multipart
+ * Flatcar images and signatures, and the hash-pinned Flatcar update payloads
+ * and Compose sysext images of 003), the Flatcar and Compose fetch triggers,
+ * Compose pin removal, Nebraska package values, plus TFTP/HTTP transfer
+ * activity. Uploads and replacements are raw multipart
  * requests; everything else flows through the shared JSON http helper.
  * int64 wire fields (sizes, byte counts, meta.total) arrive as strings under
  * protojson and are coerced with Number().
@@ -43,17 +45,42 @@ export interface ArtifactUploadInput {
   readonly kind: ArtifactKind
   readonly ubuntu_release: UbuntuRelease | ''
   readonly file: File
-  /** Omitted or "ubuntu" keeps the original Ubuntu upload form. */
-  readonly os_family?: OSFamily
+  /** Omitted or "ubuntu" keeps the original Ubuntu upload form; '' for Compose. */
+  readonly os_family?: OSFamily | ''
   /** Flatcar channel. */
   readonly release?: string
   /** Flatcar version. */
   readonly version?: string
-  /** Detached OpenPGP signature of `file` (required for Flatcar). */
+  /** Detached OpenPGP signature of `file` (required for Flatcar boot files). */
   readonly signature?: File
+  /** Declared SHA-256 (64 lowercase hex) for the pinned kinds (flatcar_update, compose_sysext). */
+  readonly sha256?: string
 }
 
 export type FlatcarFetchState = 'accepted' | 'already_present' | 'in_progress'
+
+export interface ComposeFetchResult {
+  readonly version: string
+  readonly state: FlatcarFetchState
+  /** The pin, when the version is already present. */
+  readonly sha256: string
+}
+
+/** The values Nebraska's "Add Package" form needs for a mirrored update payload. */
+export interface UpdatePackage {
+  readonly version: string
+  readonly channel: string
+  /** Package URL base; empty when netbootd has no update package URL configured. */
+  readonly url: string
+  readonly filename: string
+  readonly size: number
+  /** Base64 SHA-1 of the payload. */
+  readonly hash: string
+  /** Base64 SHA-256 of the payload. */
+  readonly sha256: string
+  /** Whether the payload was written to the package directory. */
+  readonly published: boolean
+}
 
 export interface FlatcarFetchResult {
   readonly channel: string
@@ -168,7 +195,24 @@ export async function getArtifact(id: string): Promise<BootArtifact> {
   return normalizeArtifact(data)
 }
 
+/** Kinds stored against a declared SHA-256 pin instead of a signature (003). */
+export const PINNED_KINDS: readonly ArtifactKind[] = ['flatcar_update', 'compose_sysext']
+
+function buildPinnedForm(input: ArtifactUploadInput): FormData {
+  const form = new FormData()
+  form.append('kind', input.kind)
+  if (input.kind === 'flatcar_update') {
+    form.append('os_family', 'flatcar')
+    form.append('release', input.release ?? '')
+  }
+  form.append('version', input.version ?? '')
+  form.append('sha256', (input.sha256 ?? '').trim().toLowerCase())
+  form.append('file', input.file)
+  return form
+}
+
 function buildUploadForm(input: ArtifactUploadInput): FormData {
+  if (PINNED_KINDS.includes(input.kind)) return buildPinnedForm(input)
   const form = new FormData()
   if (input.os_family === 'flatcar') {
     form.append('os_family', 'flatcar')
@@ -223,11 +267,86 @@ export async function fetchFlatcar(
     method: 'POST',
     body: trimmed ? { channel, version: trimmed } : { channel },
   })
-  const state = data.state
   return {
     channel: data.channel ?? channel,
     version: data.version ?? trimmed,
-    state: state === 'already_present' || state === 'in_progress' ? state : 'accepted',
+    state: normalizeFetchState(data.state),
+  }
+}
+
+function normalizeFetchState(state: string | undefined): FlatcarFetchState {
+  return state === 'already_present' || state === 'in_progress' ? state : 'accepted'
+}
+
+interface WireComposeFetchReply {
+  readonly version?: string
+  readonly state?: string
+  readonly sha256?: string
+}
+
+/**
+ * Ask the server to mirror a Compose version: it checks the upstream
+ * SHA256SUMS, then downloads, verifies and pins the sysext image in the
+ * background. Progress arrives as `media_verify` events (kind=compose_sysext).
+ */
+export async function fetchCompose(version: string): Promise<ComposeFetchResult> {
+  const trimmed = version.trim()
+  const data = await request<WireComposeFetchReply>(`${BASE}/compose:fetch`, {
+    method: 'POST',
+    body: { version: trimmed },
+  })
+  return {
+    version: data.version || trimmed,
+    state: normalizeFetchState(data.state),
+    sha256: data.sha256 ?? '',
+  }
+}
+
+/** Forget a Compose version's pinned hash (409 while a profile references it). */
+export function deleteComposePin(version: string): Promise<void> {
+  return request<void>(`${BASE}/compose-pins/${encodeURIComponent(version)}`, {
+    method: 'DELETE',
+  })
+}
+
+interface WireUpdatePackage {
+  readonly version?: string
+  readonly channel?: string
+  readonly url?: string
+  readonly filename?: string
+  readonly size?: number | string
+  readonly hash?: string
+  readonly sha256?: string
+  readonly published?: boolean
+}
+
+/** Nebraska "Add Package" values for a mirrored Flatcar update payload. */
+export async function getUpdatePackage(version: string): Promise<UpdatePackage> {
+  const data = await request<WireUpdatePackage>(
+    `${BASE}/update-packages/${encodeURIComponent(version)}`,
+  )
+  return {
+    version: data.version || version,
+    channel: data.channel ?? '',
+    url: data.url ?? '',
+    filename: data.filename ?? '',
+    size: Number(data.size ?? 0),
+    hash: data.hash ?? '',
+    sha256: data.sha256 ?? '',
+    published: data.published ?? false,
+  }
+}
+
+/** The server caps list pages at 200 rows. */
+const MAX_PAGE_SIZE = 200
+
+/** Every artifact row, paging through the list (e.g. to find the mirrored Compose versions). */
+export async function listAllArtifacts(): Promise<readonly BootArtifact[]> {
+  const all: BootArtifact[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await listArtifacts({ page, page_size: MAX_PAGE_SIZE })
+    all.push(...result.artifacts)
+    if (result.artifacts.length < MAX_PAGE_SIZE || all.length >= result.meta.total) return all
   }
 }
 

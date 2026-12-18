@@ -16,6 +16,7 @@ import MachinesTable from '../components/MachinesTable.vue'
 import UnknownBootsTable from '../components/UnknownBootsTable.vue'
 import { useMachinesStore } from '../stores/machines'
 import { debounce } from '../utils/debounce'
+import { toCreateMachineInput, toUpdateMachineInput } from '../utils/machineForm'
 
 const store = useMachinesStore()
 const {
@@ -99,6 +100,9 @@ function openEdit(machine: Machine): void {
     notes: machine.notes,
     network_config: machine.network_config ?? '',
     install_network: machine.install_network ?? { address: '', gateway: '', dns: [] },
+    data_disk: machine.data_disk ?? '',
+    window_start_override: machine.window_start_override ?? '',
+    wipe_data_next_install: machine.wipe_data_next_install ?? false,
   }
   editingId.value = machine.id
   dialogServerErrors.value = {}
@@ -118,14 +122,7 @@ async function onDialogSave(values: MachineFormValues): Promise<void> {
   dialogServerErrors.value = {}
   try {
     if (dialogMode.value === 'edit' && editingId.value !== null) {
-      await store.updateMachine(editingId.value, {
-        name: values.name,
-        profile_id: values.profile_id,
-        reservation_ip: values.reservation_ip,
-        notes: values.notes,
-        network_config: values.network_config,
-        install_network: values.install_network,
-      })
+      await store.updateMachine(editingId.value, toUpdateMachineInput(values))
     } else if (dialogMode.value === 'register-unknown') {
       await store.registerFromUnknown({
         mac: values.mac,
@@ -134,16 +131,7 @@ async function onDialogSave(values: MachineFormValues): Promise<void> {
       })
       await store.fetchUnknownBoots()
     } else {
-      await store.createMachine({
-        mac: values.mac,
-        name: values.name,
-        firmware: values.firmware,
-        profile_id: values.profile_id || undefined,
-        reservation_ip: values.reservation_ip || undefined,
-        notes: values.notes || undefined,
-        network_config: values.network_config || undefined,
-        install_network: values.install_network.address ? values.install_network : undefined,
-      })
+      await store.createMachine(toCreateMachineInput(values))
     }
     dialogOpen.value = false
   } catch (e: unknown) {
