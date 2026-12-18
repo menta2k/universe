@@ -91,7 +91,11 @@ func runPreflight(t *testing.T, c preflightCase) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(dir, "curl.log")
-	writeStub(t, stubs, "wipefs", `printf '%s' "$STUB_WIPEFS"; exit "${STUB_WIPEFS_RC:-0}"`)
+	// Like util-linux: -o is --offset (so "-o TYPE" is an error); the output
+	// columns option is -O. Only the exact probe invocation is accepted.
+	writeStub(t, stubs, "wipefs", `[ "$1 $2 $3 $4" = "-n --noheadings -O TYPE" ] && [ -n "$5" ] ||
+	{ echo "wipefs: unexpected arguments: $*" >&2; exit 1; }
+printf '%s' "$STUB_WIPEFS"; exit "${STUB_WIPEFS_RC:-0}"`)
 	writeStub(t, stubs, "lsblk", `[ -n "$STUB_LSBLK" ] && printf '%s\n' "$STUB_LSBLK"; exit "${STUB_LSBLK_RC:-0}"`)
 	writeStub(t, stubs, "curl", `printf '%s\n' "$@" > "$CURL_LOG"`)
 	install := filepath.Join(dir, "os-disk")

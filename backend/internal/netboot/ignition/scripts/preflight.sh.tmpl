@@ -42,7 +42,7 @@ preflight_data_disk() {
 	# Fail closed: a probe that errors must never read as a blank disk.
 	command -v wipefs >/dev/null && command -v lsblk >/dev/null ||
 		preflight_fail data_disk_probe_failed "wipefs or lsblk not found"
-	_sigs=$(wipefs -n --noheadings -o TYPE "$_data" 2>/dev/null) ||
+	_sigs=$(wipefs -n --noheadings -O TYPE "$_data" 2>/dev/null) ||
 		preflight_fail data_disk_probe_failed "wipefs failed"
 	_rows=$(lsblk -nP -o TYPE,PTTYPE,PARTLABEL,FSTYPE,LABEL "$_data" 2>/dev/null) ||
 		preflight_fail data_disk_probe_failed "lsblk failed"
