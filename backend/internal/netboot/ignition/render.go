@@ -85,11 +85,15 @@ func Cmdline(in Input) (string, error) {
 	if strings.ContainsAny(extra, "\r\n\x00") {
 		return "", errors.New("kernel_cmdline_extra must be a single line")
 	}
-	parts := []string{
+	nic, err := bootNICArgs(in.Machine)
+	if err != nil {
+		return "", err
+	}
+	parts := append([]string{
 		"flatcar.first_boot=1",
 		"ignition.config.url=" + in.bootURL() + "/boot/ignition/" + in.Token,
-		"console=tty0", "console=ttyS0",
-	}
+	}, nic...)
+	parts = append(parts, "console=tty0", "console=ttyS0")
 	if in.Debug {
 		parts = append(parts, "flatcar.autologin")
 	}
@@ -97,6 +101,21 @@ func Cmdline(in Input) (string, error) {
 		parts = append(parts, extra)
 	}
 	return strings.Join(parts, " "), nil
+}
+
+// bootNICArgs pins the live system's network to the NIC the machine
+// PXE-booted from (its registered MAC): with several NICs the initrd would
+// otherwise DHCP on another one, where the boot server may be unreachable,
+// and Ignition could never fetch its config. Nil machine (preview): none.
+func bootNICArgs(m *biz.Machine) ([]string, error) {
+	if m == nil {
+		return nil, nil
+	}
+	hw, err := net.ParseMAC(m.MAC)
+	if err != nil || len(hw) != 6 {
+		return nil, fmt.Errorf("invalid machine MAC %q", m.MAC)
+	}
+	return []string{"ifname=boot:" + hw.String(), "ip=boot:dhcp"}, nil
 }
 
 func (in Input) validateBoot() error {

@@ -108,10 +108,13 @@ npm run test:e2e # playwright   [critical UI flows]
 ```
 backend/    Go daemon (netbootd): API + DHCP/TFTP/boot-HTTP servers
 frontend/   Vue 3 + Vuetify SPA
-deploy/     docker-compose for local TimescaleDB + Valkey
+deploy/     docker-compose: dev datastores, prod deployment, optional Nebraska
+            update server (docker-compose.nebraska.yml, deploy/nebraska/)
 specs/      Spec Kit artifacts (spec, plan, data-model, contracts, tasks)
 docs/       operations guide
 ```
 
 See [`docs/operations.md`](docs/operations.md) for day-2 operation: enabling
 DHCP, handling foreign-server conflicts, and tuning event retention.
+[`docs/nebraska.md`](docs/nebraska.md) sets up Flatcar OS updates from your own
+Nebraska update server (Docker).

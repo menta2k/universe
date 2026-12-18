@@ -135,6 +135,9 @@ func (s *Server) respond(ctx context.Context, conn net.PacketConn, peer net.Addr
 		return
 	}
 	reply.YourIPAddr = net.ParseIP(lease.IP)
+	// RFC 2131 requires the lease time in OFFER/ACK; systemd-networkd (the
+	// Flatcar initrd) ignores offers without it.
+	reply.UpdateOption(dhcpv4.OptIPAddressLeaseTime(s.pool.TTL()))
 
 	if subnet, ok := s.pool.SubnetFor(net.ParseIP(lease.IP)); ok {
 		applySubnetOptions(reply, subnet)

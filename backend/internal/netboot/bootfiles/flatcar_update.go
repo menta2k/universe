@@ -244,6 +244,46 @@ func PublishPackage(dir, src, version string) (UpdatePackage, error) {
 	return pkg, err
 }
 
+// UpdateLister lists the stored artifacts of a kind.
+type UpdateLister interface {
+	ListByKind(ctx context.Context, kind biz.ArtifactKind) ([]*biz.Artifact, error)
+}
+
+// PackagePublished reports whether version's payload and its .json are in dir.
+func PackagePublished(dir, version string) bool {
+	name := PackageName(version)
+	for _, f := range []string{name, strings.TrimSuffix(name, ".gz") + ".json"} {
+		if st, err := os.Lstat(filepath.Join(dir, f)); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
+// PublishMissing publishes every stored update payload that dir lacks:
+// versions mirrored before package_dir was set, or whose files were removed.
+// It returns how many it published; it stops at the first failure.
+func PublishMissing(ctx context.Context, store UpdateLister, dir string) (int, error) {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return 0, fmt.Errorf("package_dir %s: not a directory", dir)
+	}
+	arts, err := store.ListByKind(ctx, biz.ArtifactFlatcarUpdate)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, a := range arts {
+		if PackagePublished(dir, a.Version) {
+			continue
+		}
+		if _, err := PublishPackage(dir, a.Path, a.Version); err != nil {
+			return n, fmt.Errorf("publish %s: %w", a.Version, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
 // placeFile creates a file at a fresh temporary name in dir via create,
 // makes it world-readable (Nebraska runs as another user) and renames it
 // to name.

@@ -42,7 +42,7 @@ func (s *Server) handleFlatcarIPXE(w http.ResponseWriter, r *http.Request, dec *
 		return
 	}
 	cmdline, err := ignition.Cmdline(ignition.Input{
-		Profile: dec.Profile, BootURL: s.externalURL, Token: token, Debug: s.opts.Debug,
+		Machine: dec.Machine, Profile: dec.Profile, BootURL: s.externalURL, Token: token, Debug: s.opts.Debug,
 	})
 	if err != nil {
 		s.fail(w, r, "ipxe", dec.Session.ID, mac, http.StatusInternalServerError, err)

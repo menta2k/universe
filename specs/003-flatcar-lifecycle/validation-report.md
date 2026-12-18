@@ -64,3 +64,29 @@ Accepted or documented instead of changed:
 ### Not run here (no `/dev/kvm` on this host)
 
 - T035, T050, T064 (e2e), T070 (quickstart and the 002/Ubuntu e2e regressions) and T071 (fleet staggering) need KVM. The e2e suite (`tests/e2e/flatcar_lifecycle_test.go`) compiles under `-tags e2e`. Run it with `make -C backend test-e2e` on a KVM host, then follow quickstart.md and the T071 steps there.
+
+## Nebraska deployment (post-implementation)
+
+- Added `deploy/docker-compose.nebraska.yml`, an opt-in layer over `docker-compose.prod.yml`. It has three services:
+  - `nebraska-init` creates `artifacts/nebraska` owned by uid 65534;
+  - `nebraska-db` is Postgres 16 on an internal-only network;
+  - `nebraska` serves `/packages` from a subpath of netbootd's `artifacts` volume, so the published payloads are hard links. It reads the DB password from a Docker secret at start.
+- Both compose files now target **Nebraska 4.x**. The original recipe used 2.x flags that 4.x rejects at startup: `-oidc-client-secret` and `-oidc-session-*`. Changes:
+  - OIDC is a public PKCE client and needs `-oidc-audience`;
+  - the client ID is passed through `NEBRASKA_OIDC_CLIENT_ID`;
+  - the packages path must be writable by Nebraska, because Nebraska 4.x checks at startup that it can create files there. So it is no longer mounted read-only, which changes research R5.
+- `check-recipe.sh` now checks both files, with 20 reject and accept cases:
+  - Docker secret files (`/run/secrets/…`, `$(cat /run/secrets/…)`) are accepted as secret sources;
+  - a postgres service may join only networks declared `internal: true`.
+- Smoke run on Docker 29.1.3 with `ghcr.io/flatcar/nebraska:4.0.3`:
+  - With OIDC and an unreachable issuer, everything up to OIDC discovery passes (secret, DB connection, packages-path check), then Nebraska exits as expected.
+  - With a throwaway noop-auth override, which is not committed, the following works:
+    - the init step creates the directory;
+    - a root-written file in the shared volume is served at `/flatcar/`;
+    - `/v1/update/` answers a `track="stable"` check with `noupdate`;
+    - the seeded Flatcar application and its channels are present.
+  - The scratch project was removed afterwards.
+- Added the operator guide `docs/nebraska.md`. Writing it turned up a gap: a payload mirrored before `package_dir` was set was never published, because fetch reported it as `already_present`.
+  - netbootd now publishes the missing `.gz`/`.json` at startup (`bootfiles.PublishMissing` over `ArtifactStore.ListByKind`).
+  - `published` in the package values now reflects the files on disk.
+  - Covered by unit tests and an integration test (`TestPublishMissingBacklog`).

@@ -381,3 +381,60 @@ func TestPublishHelpersFailCleanly(t *testing.T) {
 		t.Error("publish into a missing dir succeeded")
 	}
 }
+
+func (d *diskStore) ListByKind(_ context.Context, kind biz.ArtifactKind) ([]*biz.Artifact, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []*biz.Artifact
+	for _, a := range d.saved {
+		if a.Kind == kind {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// Versions mirrored before package_dir was configured (or whose published
+// files were removed) are published at startup; complete ones are left alone.
+func TestPublishMissing(t *testing.T) {
+	ctx := context.Background()
+	store := &diskStore{dir: t.TempDir()}
+	pkgDir := t.TempDir()
+	for _, v := range []string{"4459.2.4", "4593.0.0"} {
+		if _, err := store.Save(ctx, &biz.Artifact{Kind: biz.ArtifactFlatcarUpdate, Version: v,
+			Filename: "flatcar-" + v + "-update.gz"}, strings.NewReader("payload-"+v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Save(ctx, &biz.Artifact{Kind: biz.ArtifactFlatcarImage, Version: "4459.2.4",
+		Filename: "kernel"}, strings.NewReader("k")); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := store.ListByKind(ctx, biz.ArtifactFlatcarUpdate)
+	if _, err := PublishPackage(pkgDir, src[0].Path, "4459.2.4"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := PublishMissing(ctx, store, pkgDir)
+	if err != nil || n != 1 {
+		t.Fatalf("PublishMissing = %d, %v; want 1", n, err)
+	}
+	if !PackagePublished(pkgDir, "4593.0.0") || !PackagePublished(pkgDir, "4459.2.4") {
+		t.Error("a version is not published")
+	}
+	if n, err := PublishMissing(ctx, store, pkgDir); err != nil || n != 0 {
+		t.Errorf("second run = %d, %v; want 0", n, err)
+	}
+	// A lost .json is republished too.
+	if err := os.Remove(filepath.Join(pkgDir, "flatcar-amd64-4593.0.0.json")); err != nil {
+		t.Fatal(err)
+	}
+	if PackagePublished(pkgDir, "4593.0.0") {
+		t.Error("published without its .json")
+	}
+	if n, _ := PublishMissing(ctx, store, pkgDir); n != 1 {
+		t.Errorf("republish after a lost .json = %d", n)
+	}
+	if n, err := PublishMissing(ctx, store, filepath.Join(pkgDir, "absent")); err == nil || n != 0 {
+		t.Errorf("missing package_dir = %d, %v", n, err)
+	}
+}

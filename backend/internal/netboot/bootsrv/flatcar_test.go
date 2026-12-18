@@ -82,7 +82,7 @@ func TestFlatcarIPXEResolvesNewestInChannel(t *testing.T) {
 	tok := "tok00000000000000000000000000001"
 	want := "#!ipxe\n" +
 		"kernel " + testBase + "/boot/file/flatcar-4757.2.5/kernel initrd=initrd flatcar.first_boot=1 " +
-		"ignition.config.url=" + testBase + "/boot/ignition/" + tok + " console=tty0 console=ttyS0\n" +
+		"ignition.config.url=" + testBase + "/boot/ignition/" + tok + " ifname=boot:" + testMAC + " ip=boot:dhcp console=tty0 console=ttyS0\n" +
 		"initrd " + testBase + "/boot/file/flatcar-4757.2.5/initrd\nboot\n"
 	if rec.Body.String() != want {
 		t.Fatalf("script =\n%s\nwant\n%s", rec.Body.String(), want)

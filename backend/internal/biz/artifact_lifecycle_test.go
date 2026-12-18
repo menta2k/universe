@@ -101,8 +101,31 @@ func lifecycleArtifactUC() (*ArtifactUsecase, *hashingRepo, *memPinRepo, *[]*Art
 	uc := NewArtifactUsecase(repo, nil, testLogger())
 	uc.EnableLifecycle(LifecycleMedia{Pins: pins, Store: repo, Compose: &stubComposeStarter{},
 		PackagesURL:   "http://nebraska:8000/flatcar/",
-		PublishUpdate: func(a *Artifact) error { published = append(published, a); return nil }})
+		PublishUpdate: func(a *Artifact) error { published = append(published, a); return nil },
+		IsPublished: func(v string) bool {
+			for _, a := range published {
+				if a.Version == v {
+					return true
+				}
+			}
+			return false
+		}})
 	return uc, repo, pins, &published
+}
+
+// published reports the package files, not merely that publishing is set up.
+func TestUpdatePackagePublishedReflectsFiles(t *testing.T) {
+	uc, _, _, published := lifecycleArtifactUC()
+	ctx := context.Background()
+	body := []byte("payload")
+	if _, err := uc.UploadPinned(ctx, PinnedUploadInput{Kind: ArtifactFlatcarUpdate, Release: "stable",
+		Version: "4459.2.4", SHA256: hexSum(body), UploadedBy: "op"}, bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	*published = nil // the files were removed from package_dir
+	if pkg, err := uc.GetUpdatePackage(ctx, "4459.2.4"); err != nil || pkg.Published {
+		t.Errorf("package = %+v %v, want unpublished", pkg, err)
+	}
 }
 
 func TestUploadPinnedCreatesPinAndPublishes(t *testing.T) {

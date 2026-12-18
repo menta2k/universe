@@ -48,6 +48,7 @@ func wireLifecycle(cfg *conf.Config, store *data.ArtifactStore, pins *data.Media
 			_, err := bootfiles.PublishPackage(dir, a.Path, a.Version)
 			return err
 		}
+		lm.IsPublished = func(version string) bool { return bootfiles.PackagePublished(dir, version) }
 	}
 	artifacts.EnableLifecycle(lm)
 	profiles.WithInternalUpdateServer(fc.UpdateServerURL != "").WithComposeCatalog(media)
@@ -94,9 +95,31 @@ func bootOptions(cfg *conf.Config, nfsExportRoot string, compose bootsrv.Compose
 	}
 }
 
+// publishBacklog publishes, best effort, the stored update payloads that
+// package_dir lacks: versions mirrored before Nebraska was set up, or whose
+// published files were removed.
+func (a *app) publishBacklog(ctx context.Context) {
+	dir := a.cfg.BootFiles.Flatcar.PackageDir
+	if dir == "" {
+		return
+	}
+	n, err := bootfiles.PublishMissing(ctx, a.artifacts, dir)
+	if err != nil {
+		a.log.Warn("publishing update payloads for nebraska", "package_dir", dir, "published", n, "err", err)
+		return
+	}
+	if n > 0 {
+		a.log.Info("published update payloads for nebraska", "package_dir", dir, "count", n)
+	}
+}
+
 // startMediaAutoFetch runs the best-effort Flatcar (002) and Compose (003)
-// startup fetches.
+// startup fetches, and publishes the Nebraska backlog.
 func (a *app) startMediaAutoFetch(ctx context.Context, g *errgroup.Group) {
+	g.Go(func() error {
+		a.publishBacklog(ctx)
+		return nil
+	})
 	if a.cfg.BootFiles.Flatcar.AutoFetch {
 		g.Go(func() error {
 			a.ensureFlatcar(ctx)

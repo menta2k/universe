@@ -43,6 +43,9 @@ type LeasePool struct {
 	ttl          time.Duration
 }
 
+// TTL is how long a granted lease lasts (advertised as DHCP option 51).
+func (p *LeasePool) TTL() time.Duration { return p.ttl }
+
 func NewLeasePool(vk valkey.Client, subnets []Subnet, reservations []Reservation, ttl time.Duration) *LeasePool {
 	resMap := make(map[string]net.IP, len(reservations))
 	for _, r := range reservations {

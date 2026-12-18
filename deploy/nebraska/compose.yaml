@@ -1,41 +1,47 @@
 # Nebraska update server for netbootd-installed Flatcar hosts (003, research R5).
 #
-# netbootd mirrors and verifies the update payloads and publishes them in
-# boot_files.flatcar.package_dir; Nebraska serves that directory read-only at
-# /flatcar/ and answers the hosts' Omaha requests at /v1/update/.
+# Standalone recipe, for a netbootd that is not run from
+# deploy/docker-compose.prod.yml (with that file, use
+# deploy/docker-compose.nebraska.yml instead).
 #
-# Every secret comes from .env (see .env.example); compose refuses to start
-# when one is missing. The UI and API require OIDC login.
+# netbootd mirrors and verifies the update payloads and publishes them in
+# boot_files.flatcar.package_dir; Nebraska serves that directory at /flatcar/
+# and answers the hosts' Omaha requests at /v1/update/. Nebraska 4.x checks
+# at startup that it can create files there, so the directory must be
+# writable by the image's user (nobody, uid 65534).
+#
+# Every setting comes from .env (see .env.example); compose refuses to start
+# when one is missing. The UI and API require OIDC login (a public client
+# with PKCE; no client secret).
 name: nebraska
 
 services:
   nebraska:
-    image: ${NEBRASKA_IMAGE:?set NEBRASKA_IMAGE to a released ghcr.io/flatcar/nebraska tag}
+    image: ${NEBRASKA_IMAGE:?set NEBRASKA_IMAGE to a released ghcr.io/flatcar/nebraska 4.x tag}
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       NEBRASKA_DB_URL: postgres://nebraska:${NEBRASKA_DB_PASSWORD:?required}@postgres:5432/nebraska?sslmode=disable&connect_timeout=10
+      NEBRASKA_OIDC_CLIENT_ID: ${NEBRASKA_OIDC_CLIENT_ID:?required}
     command:
       - /nebraska/nebraska
-      - -http-static-dir=/nebraska/static
       - -nebraska-url=${NEBRASKA_URL:?set NEBRASKA_URL, e.g. http://updates.lan:8000}
       - -host-flatcar-packages
       - -flatcar-packages-path=/packages
       - -auth-mode=oidc
       - -oidc-issuer-url=${NEBRASKA_OIDC_ISSUER_URL:?required}
-      - -oidc-client-id=${NEBRASKA_OIDC_CLIENT_ID:?required}
-      - -oidc-client-secret=${NEBRASKA_OIDC_CLIENT_SECRET:?required}
-      - -oidc-session-secret=${NEBRASKA_OIDC_SESSION_SECRET:?required}
-      - -oidc-session-crypt-key=${NEBRASKA_OIDC_SESSION_CRYPT_KEY:?required}
+      - -oidc-audience=${NEBRASKA_OIDC_AUDIENCE:?required (the aud claim of API access tokens)}
       - -oidc-admin-roles=${NEBRASKA_OIDC_ADMIN_ROLES:?required}
       - -oidc-viewer-roles=${NEBRASKA_OIDC_VIEWER_ROLES:?required}
+      - -oidc-roles-path=${NEBRASKA_OIDC_ROLES_PATH:-roles}
     ports:
       - "${NEBRASKA_LISTEN:?set NEBRASKA_LISTEN, e.g. 8000}:8000"
     volumes:
-      # Must be netbootd's boot_files.flatcar.package_dir.
-      - ${NEBRASKA_PACKAGE_DIR:?set NEBRASKA_PACKAGE_DIR to netbootd's package_dir}:/packages:ro
+      # Must be netbootd's boot_files.flatcar.package_dir, writable by uid
+      # 65534 (Nebraska's startup check); netbootd writes the packages.
+      - ${NEBRASKA_PACKAGE_DIR:?set NEBRASKA_PACKAGE_DIR to netbootd's package_dir}:/packages
     networks: [internal, public]
 
   postgres:

@@ -327,6 +327,26 @@ func (s *ArtifactStore) List(ctx context.Context, page, pageSize int) ([]*biz.Ar
 	return out, total, rows.Err()
 }
 
+// ListByKind returns every stored artifact of kind, oldest version first.
+func (s *ArtifactStore) ListByKind(ctx context.Context, kind biz.ArtifactKind) ([]*biz.Artifact, error) {
+	rows, err := s.data.Pool.Query(ctx,
+		`SELECT `+artifactCols+` FROM boot_artifacts WHERE kind = $1::artifact_kind ORDER BY version, filename`,
+		string(kind))
+	if err != nil {
+		return nil, fmt.Errorf("list %s artifacts: %w", kind, err)
+	}
+	defer rows.Close()
+	var out []*biz.Artifact
+	for rows.Next() {
+		a, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // GetByKindVersion returns the newest artifact of kind for version: the
 // update payload (flatcar_update) or a Compose sysext (compose_sysext).
 func (s *ArtifactStore) GetByKindVersion(ctx context.Context, kind biz.ArtifactKind, version string) (*biz.Artifact, error) {

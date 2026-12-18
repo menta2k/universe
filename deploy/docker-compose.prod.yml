@@ -6,6 +6,9 @@
 # Provide a real config at deploy/netbootd.yaml (start from
 # backend/configs/netbootd.example.yaml) — secrets belong in that file or in
 # environment-specific secret storage, never in this compose file.
+#
+# Flatcar OS updates (Nebraska): add -f deploy/docker-compose.nebraska.yml;
+# see deploy/nebraska/README.md.
 
 services:
   timescaledb:

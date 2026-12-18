@@ -1,0 +1,110 @@
+# Nebraska update server next to netbootd (003-flatcar-lifecycle): an
+# opt-in layer over docker-compose.prod.yml.
+#
+#   docker compose -f deploy/docker-compose.prod.yml \
+#     -f deploy/docker-compose.nebraska.yml up -d --build
+#
+# Needs Docker Engine 26+ (volume subpath). Before the first start:
+#   1. deploy/.env from deploy/.env.example (Nebraska URL, port, OIDC);
+#   2. deploy/secrets/nebraska_db_password: a URL-safe password, e.g.
+#      openssl rand -hex 32 > deploy/secrets/nebraska_db_password
+#      (readable by the containers: chmod 0644 the file, keep the secrets
+#      directory itself 0700);
+#   3. in deploy/netbootd.yaml, under boot_files.flatcar:
+#        update_server_url: <NEBRASKA_URL>/v1/update/
+#        package_dir: /var/lib/netbootd/artifacts/nebraska
+#
+# netbootd publishes verified update payloads into the nebraska directory of
+# its artifacts volume (hard links, same filesystem); Nebraska mounts only
+# that directory and serves it at /flatcar/. Register each version in
+# Nebraska's UI with the values on netbootd's Boot Files page.
+
+services:
+  # One-shot: creates the shared package directory, owned by Nebraska's user
+  # (nobody): Nebraska 4.x refuses to start unless it can create files there.
+  nebraska-init:
+    image: ${NEBRASKA_IMAGE:?set NEBRASKA_IMAGE to a released ghcr.io/flatcar/nebraska 4.x tag}
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - mkdir -p /artifacts/nebraska && chown 0:65534 /artifacts/nebraska && chmod 2775 /artifacts/nebraska
+    network_mode: none
+    volumes:
+      - artifacts:/artifacts
+    restart: "no"
+
+  nebraska-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nebraska
+      POSTGRES_USER: nebraska
+      POSTGRES_PASSWORD_FILE: /run/secrets/nebraska_db_password
+    secrets:
+      - nebraska_db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nebraska -d nebraska"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - nebraska-db:/var/lib/postgresql/data
+    networks: [nebraska-internal]
+    restart: unless-stopped
+
+  nebraska:
+    image: ${NEBRASKA_IMAGE:?set NEBRASKA_IMAGE to a released ghcr.io/flatcar/nebraska 4.x tag}
+    # The database password is read from the secret file at start, so it is
+    # in neither this file nor the container's configuration.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        NEBRASKA_DB_URL="postgres://nebraska:$$(cat /run/secrets/nebraska_db_password)@nebraska-db:5432/nebraska?sslmode=disable&connect_timeout=10"
+        export NEBRASKA_DB_URL
+        exec /nebraska/nebraska "$$@"
+      - nebraska
+    command:
+      - -nebraska-url=${NEBRASKA_URL:?set NEBRASKA_URL, e.g. http://netboot.lan:8000}
+      - -host-flatcar-packages
+      - -flatcar-packages-path=/packages
+      - -auth-mode=oidc
+      - -oidc-issuer-url=${NEBRASKA_OIDC_ISSUER_URL:?required}
+      - -oidc-audience=${NEBRASKA_OIDC_AUDIENCE:?required (the aud claim of API access tokens)}
+      - -oidc-admin-roles=${NEBRASKA_OIDC_ADMIN_ROLES:?required}
+      - -oidc-viewer-roles=${NEBRASKA_OIDC_VIEWER_ROLES:?required}
+      - -oidc-roles-path=${NEBRASKA_OIDC_ROLES_PATH:-roles}
+    environment:
+      # A public OIDC client (PKCE, no secret); redirect URI <NEBRASKA_URL>/auth/callback.
+      NEBRASKA_OIDC_CLIENT_ID: ${NEBRASKA_OIDC_CLIENT_ID:?required}
+    secrets:
+      - nebraska_db_password
+    ports:
+      # Hosts reach /v1/update/ and /flatcar/ here; put TLS in front for the UI.
+      - "${NEBRASKA_LISTEN:?set NEBRASKA_LISTEN, e.g. 8000 or 10.0.0.5:8000}:8000"
+    volumes:
+      - type: volume
+        source: artifacts
+        target: /packages
+        volume:
+          subpath: nebraska
+    networks: [nebraska-internal, nebraska-egress]
+    depends_on:
+      nebraska-init:
+        condition: service_completed_successfully
+      nebraska-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+secrets:
+  nebraska_db_password:
+    file: ./secrets/nebraska_db_password
+
+networks:
+  nebraska-internal:
+    internal: true
+  # Published port and OIDC discovery (the issuer may be outside this host).
+  nebraska-egress: {}
+
+volumes:
+  nebraska-db:

@@ -81,6 +81,7 @@ boot_files:
     # 003-flatcar-lifecycle: OS updates via a self-hosted Nebraska (deploy/nebraska).
     update_server_url: ""        # e.g. http://nebraska.lan:8000/v1/update/ ; empty = internal source unavailable
     package_dir: ""              # Nebraska's -flatcar-packages-path; verified payloads are published here
+                                 # (deploy/docker-compose.nebraska.yml: /var/lib/netbootd/artifacts/nebraska)
     fetch_update_payloads: true  # also mirror each release's update payload (SHA-256 pinned)
 
   # docker-compose systemd-sysext images (003). No upstream signatures: the

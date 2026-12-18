@@ -74,6 +74,9 @@ func TestRespondArmedMachineFullReply(t *testing.T) {
 	if reply.BootFileName != bootfileUEFI {
 		t.Errorf("boot file = %q, want %q", reply.BootFileName, bootfileUEFI)
 	}
+	if got := reply.IPAddressLeaseTime(0); got != time.Hour {
+		t.Errorf("lease time = %v, want 1h", got)
+	}
 	if reply.ServerIdentifier() == nil || !reply.ServerIdentifier().Equal(net.ParseIP("192.168.90.1")) {
 		t.Errorf("server id = %v, want 192.168.90.1", reply.ServerIdentifier())
 	}
@@ -106,6 +109,11 @@ func TestRespondUnknownMachineGetsPlainLease(t *testing.T) {
 	}
 	if reply.BootFileName != "" {
 		t.Errorf("unknown machine must get no boot file, got %q", reply.BootFileName)
+	}
+	// RFC 2131: OFFER/ACK carry the lease time; systemd-networkd (Flatcar's
+	// initrd) ignores offers without it and never configures the address.
+	if got := reply.IPAddressLeaseTime(0); got != time.Hour {
+		t.Errorf("lease time = %v, want 1h", got)
 	}
 	if len(dec.unknownCalls) != 1 || dec.unknownCalls[0] != unknown {
 		t.Errorf("unknown boot not recorded: %v", dec.unknownCalls)

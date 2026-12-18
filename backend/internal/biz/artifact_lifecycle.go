@@ -37,6 +37,9 @@ type LifecycleMedia struct {
 	// PublishUpdate places an uploaded update payload in the Nebraska
 	// package directory (nil: not configured).
 	PublishUpdate func(a *Artifact) error
+	// IsPublished reports whether a version's package files are in the
+	// Nebraska package directory (nil: not configured).
+	IsPublished func(version string) bool
 	// PackagesURL is the Nebraska package base URL shown to operators.
 	PackagesURL string
 }
@@ -258,6 +261,7 @@ func (u *ArtifactUsecase) GetUpdatePackage(ctx context.Context, version string) 
 	if sum, _ := hex.DecodeString(a.SHA256); base64.StdEncoding.EncodeToString(sum) != pkg.SHA256 {
 		return nil, fmt.Errorf("stored update payload %s changed on disk: %w", version, ErrPinMismatch)
 	}
-	pkg.Channel, pkg.URL, pkg.Published = a.Release, m.PackagesURL, m.PublishUpdate != nil
+	pkg.Channel, pkg.URL = a.Release, m.PackagesURL
+	pkg.Published = m.IsPublished != nil && m.IsPublished(version)
 	return &pkg, nil
 }

@@ -120,3 +120,33 @@ func TestFlatcarFetchMirrorsUpdatePayload(t *testing.T) {
 		t.Errorf("matching upload = %d %s", code, body)
 	}
 }
+
+// Payloads mirrored before package_dir was configured are published by
+// netbootd's startup backlog step (bootfiles.PublishMissing over ListByKind).
+func TestPublishMissingBacklog(t *testing.T) {
+	env := testenv.Start(t)
+	ctx := context.Background()
+	store := mustStore(t, env)
+	for _, v := range []string{"4459.2.4", "4593.0.0"} {
+		if _, err := store.Save(ctx, &biz.Artifact{Kind: biz.ArtifactFlatcarUpdate, OSFamily: biz.OSFlatcar,
+			Release: "stable", Version: v, Filename: biz.FlatcarStoredName(v, "flatcar_production_update.gz")},
+			strings.NewReader("payload-"+v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ListByKind(ctx, biz.ArtifactFlatcarUpdate)
+	if err != nil || len(got) != 2 || got[0].Version != "4459.2.4" {
+		t.Fatalf("ListByKind = %d %v", len(got), err)
+	}
+	dir := t.TempDir()
+	if n, err := bootfiles.PublishMissing(ctx, store, dir); err != nil || n != 2 {
+		t.Fatalf("PublishMissing = %d, %v", n, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "flatcar-amd64-4593.0.0.gz")) // #nosec G304 -- test temp dir
+	if err != nil || string(b) != "payload-4593.0.0" || !bootfiles.PackagePublished(dir, "4459.2.4") {
+		t.Errorf("published = %q %v", b, err)
+	}
+	if n, _ := bootfiles.PublishMissing(ctx, store, dir); n != 0 {
+		t.Errorf("second run published %d", n)
+	}
+}

@@ -192,10 +192,15 @@ against the published `.sha256` and **pins** the hash on first fetch; a later
 fetch or upload with a different hash is refused ("hash mismatch"). Turn this
 off with `boot_files.flatcar.fetch_update_payloads: false`.
 
-To serve the payloads, run Nebraska from [`deploy/nebraska/`](../deploy/nebraska/)
-with `boot_files.flatcar.package_dir` shared read-only into it. netbootd
-writes `flatcar-amd64-<v>.gz` (a hard link to the verified copy) and
-`flatcar-amd64-<v>.json` there. Register each version in Nebraska's UI with
+To serve the payloads, run Nebraska 4.x; the step-by-step guide is
+[`docs/nebraska.md`](nebraska.md). With the Docker deployment, add
+[`deploy/docker-compose.nebraska.yml`](../deploy/docker-compose.nebraska.yml)
+to the prod compose file and set `package_dir:
+/var/lib/netbootd/artifacts/nebraska`; otherwise use the standalone recipe in
+[`deploy/nebraska/`](../deploy/nebraska/). Its README covers the OIDC client
+(public, PKCE, with an API audience) and the setup steps. netbootd writes
+`flatcar-amd64-<v>.gz` (a hard link to the verified copy) and
+`flatcar-amd64-<v>.json` to `package_dir`. Register each version in Nebraska's UI with
 the `.json` values; the Boot Files page ("Flatcar updates") shows the same
 values with copy buttons. The recipe requires OIDC (or GitHub) login for the UI
 and API. Only `/v1/update/` and `/flatcar/` are open to hosts.
