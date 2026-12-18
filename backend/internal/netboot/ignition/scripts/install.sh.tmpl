@@ -1,0 +1,50 @@
+#!/bin/bash
+# netbootd Flatcar installer (contracts §3.3). Generated per session; runs once
+# in the PXE live environment, then reboots into the installed system.
+set -euo pipefail
+REPORT_URL={{shq .ReportURL}}
+DISK={{shq .InstallDisk}}
+BOOT_MAC={{shq .BootMAC}}
+TARGET=/opt/netbootd/target.ign
+
+# report_failure posts status=failed with the journal tail on any error exit.
+# The machine is not rebooted, so it can be inspected.
+report_failure() {
+	rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	sleep 1
+	tail=$(journalctl -u netbootd-install.service -n 200 --no-pager 2>/dev/null || true)
+	curl -fsS --retry 5 --max-time 30 -X POST --data-urlencode status=failed \
+		--data-urlencode "log_tail=$tail" "$REPORT_URL" || true
+	exit "$rc"
+}
+trap report_failure EXIT
+fail() { echo "netbootd: $*" >&2; exit 1; }
+{{template "diskid"}}
+{{- if .ProdNetwork}}
+
+# Production NIC (research R5): the first physical NIC whose MAC differs from
+# the boot NIC. A single-NIC machine uses the boot NIC.
+PROD=
+for d in /sys/class/net/*; do
+	[ -e "$d/device" ] || continue
+	m=$(cat "$d/address" 2>/dev/null) || continue
+	[ -n "$m" ] && [ "$m" != "$BOOT_MAC" ] || continue
+	PROD=$m
+	break
+done
+[ -n "$PROD" ] || PROD=$BOOT_MAC
+sed -i "s/__PROD_MAC__/$PROD/g" "$TARGET"
+{{- end}}
+
+dev=$(readlink -f "$DISK")
+[ -b "$dev" ] || fail "install disk $DISK not found"
+id=$(disk_identity "$dev")
+[ -n "$id" ] || fail "cannot determine stable identity of $DISK"
+sed -i "s/__ROOT_DISK_ID__/$id/" "$TARGET"
+
+flatcar-install -d "$DISK" -V {{shq .Version}} -b {{shq .MirrorURL}} -i "$TARGET"
+udevadm settle
+trap - EXIT
+curl -fsS --retry 5 --max-time 30 -X POST -d status=ok "$REPORT_URL"
+systemctl reboot

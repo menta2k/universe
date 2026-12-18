@@ -49,6 +49,15 @@ export interface InstallNetwork {
 
 export type UbuntuRelease = 'jammy' | 'noble'
 
+/** Operating system a profile installs (002-flatcar). Immutable after create. */
+export type OSFamily = 'ubuntu' | 'flatcar'
+
+/** Flatcar release channel. */
+export type FlatcarChannel = 'stable' | 'beta' | 'alpha'
+
+/** Ubuntu codename or Flatcar channel, depending on the OS family. */
+export type ProfileRelease = UbuntuRelease | FlatcarChannel
+
 export type StorageMode = 'lvm' | 'direct' | 'custom'
 
 export interface StorageLayout {
@@ -60,7 +69,19 @@ export interface Profile {
   readonly id: string
   readonly name: string
   readonly version: number
-  readonly ubuntu_release: UbuntuRelease
+  readonly os_family: OSFamily
+  /** Ubuntu codename (jammy|noble) or Flatcar channel (stable|beta|alpha). */
+  readonly release: ProfileRelease
+  /** Legacy mirror of `release` for Ubuntu profiles; empty for Flatcar. */
+  readonly ubuntu_release: UbuntuRelease | ''
+  /** Flatcar: pinned version ("NNNN.N.N"); empty means newest stored for the channel. */
+  readonly flatcar_version: string
+  /** Flatcar: target install disk (default /dev/sda). */
+  readonly install_disk: string
+  /** Flatcar: extra inbound ports, e.g. "tcp/6443", "udp/30000-32767". */
+  readonly firewall_allow: readonly string[]
+  /** Flatcar: Butane snippet merged into the target config. */
+  readonly butane_extra: string
   readonly keyboard_layout: string
   readonly keyboard_variant: string
   readonly locale: string
@@ -117,12 +138,19 @@ export interface DhcpLease {
   readonly expires_at: string
 }
 
-export type ArtifactKind = 'kernel' | 'initrd' | 'ipxe_bin' | 'other'
+export type ArtifactKind =
+  'kernel' | 'initrd' | 'ipxe_bin' | 'other' | 'flatcar_image' | 'signature'
 
 export interface BootArtifact {
   readonly id: string
   readonly kind: ArtifactKind
   readonly ubuntu_release: UbuntuRelease | null
+  /** OS family the file belongs to; empty for unscoped files (iPXE binaries, other). */
+  readonly os_family: OSFamily | ''
+  /** Ubuntu codename or Flatcar channel; empty when unscoped. */
+  readonly release: string
+  /** Flatcar version; empty for Ubuntu. */
+  readonly version: string
   readonly filename: string
   readonly size_bytes: number
   readonly sha256: string
@@ -131,7 +159,8 @@ export interface BootArtifact {
   readonly updated_at: string
 }
 
-export type SessionState = 'active' | 'completed' | 'failed' | 'stale'
+/** `verifying`: a Flatcar host installed and is running first-boot checks. */
+export type SessionState = 'active' | 'verifying' | 'completed' | 'failed' | 'stale'
 
 export interface ProvisioningSession {
   readonly id: string
@@ -155,6 +184,8 @@ export type EventPhase =
   | 'file_served'
   | 'seed_served'
   | 'install_report'
+  | 'media_verify'
+  | 'verify_report'
   | 'session_completed'
   | 'session_failed'
   | 'unknown_machine'

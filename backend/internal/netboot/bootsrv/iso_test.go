@@ -1,7 +1,6 @@
 package bootsrv
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,26 +11,6 @@ import (
 
 	"github.com/menta2k/universe/backend/internal/biz"
 )
-
-// fakeArtifacts implements ArtifactSource for the ISO serving tests.
-type fakeArtifacts struct {
-	byName map[string]*biz.Artifact
-}
-
-func (f fakeArtifacts) GetByReleaseKind(context.Context, biz.UbuntuRelease, biz.ArtifactKind) (*biz.Artifact, error) {
-	return nil, biz.ErrEntityNotFound
-}
-
-func (f fakeArtifacts) GetByFilename(_ context.Context, name string) (*biz.Artifact, error) {
-	if a, ok := f.byName[name]; ok {
-		return a, nil
-	}
-	return nil, biz.ErrEntityNotFound
-}
-
-func (f fakeArtifacts) Open(_ context.Context, a *biz.Artifact) (io.ReadCloser, error) {
-	return os.Open(a.Path)
-}
 
 func TestIPXEScriptInjectsISOURLWhenServing(t *testing.T) {
 	dec := &biz.BootDecision{Profile: &biz.Profile{UbuntuRelease: biz.ReleaseNoble}}

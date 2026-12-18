@@ -55,6 +55,24 @@ func Start(t *testing.T) *Env {
 		t.Fatalf("shared test env failed: %v", sharedS.err)
 	}
 
+	dsn := NewDatabase(t)
+	if err := data.Migrate(dsn); err != nil {
+		t.Fatalf("migrate test db: %v", err)
+	}
+	return connect(t, dsn)
+}
+
+// NewDatabase creates an empty, unmigrated per-test database and returns its
+// DSN (for migration tests that need to stop at a specific version).
+func NewDatabase(t *testing.T) string {
+	t.Helper()
+	once.Do(bootShared)
+	if sharedS.unavailable {
+		t.Skipf("docker not available, skipping integration test: %v", sharedS.err)
+	}
+	if sharedS.err != nil {
+		t.Fatalf("shared test env failed: %v", sharedS.err)
+	}
 	ctx := context.Background()
 	dbName := fmt.Sprintf("nbtest_%d", dbSeq.next())
 
@@ -68,12 +86,16 @@ func Start(t *testing.T) *Env {
 	}
 	cleanupAdmin()
 
-	dsn := fmt.Sprintf("postgres://netboot:netboot-test@%s:%s/%s?sslmode=disable",
+	return fmt.Sprintf("postgres://netboot:netboot-test@%s:%s/%s?sslmode=disable",
 		sharedS.pgHost, sharedS.pgPort, dbName)
-	if err := data.Migrate(dsn); err != nil {
-		t.Fatalf("migrate test db: %v", err)
-	}
+}
 
+// Connect opens Data for an already-prepared DSN (see NewDatabase).
+func Connect(t *testing.T, dsn string) *Env { t.Helper(); return connect(t, dsn) }
+
+func connect(t *testing.T, dsn string) *Env {
+	t.Helper()
+	ctx := context.Background()
 	cfg := dsnConfig(dsn)
 	cfg.Valkey.Addr = fmt.Sprintf("%s:%s", sharedS.vkHost, sharedS.vkPort)
 	d, cleanup, err := data.New(ctx, cfg)

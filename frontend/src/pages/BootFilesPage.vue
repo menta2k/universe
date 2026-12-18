@@ -1,31 +1,36 @@
 <script setup lang="ts">
 /**
- * Boot Files page: kernel/initrd/iPXE artifact management plus a tab of
- * TFTP/HTTP transfer activity. The store owns all API access; this page wires
- * the upload/replace dialog, a delete confirmation (surfacing 409 "referenced
- * by a profile" conflicts), and the transfer filter.
+ * Boot Files page: kernel/initrd/iPXE and Flatcar artifact management plus a
+ * tab of TFTP/HTTP transfer activity. The table is grouped by OS family, then
+ * release and version. The store owns all API access; this page wires the
+ * upload/replace dialog, the "Fetch Flatcar" dialog with its live
+ * `media_verify` progress (SSE), a delete confirmation (surfacing 409
+ * "referenced by a profile" conflicts), and the transfer filter.
  */
 import { storeToRefs } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 
+import type { FlatcarFetchResult } from '../api/artifacts'
 import { ApiError } from '../api/http'
 import type { ArtifactKind, BootArtifact } from '../api/types'
 import ArtifactUploadDialog from '../components/ArtifactUploadDialog.vue'
-import type {
-  ArtifactDialogMode,
-  ArtifactFormValues,
-} from '../components/ArtifactUploadDialog.vue'
+import type { ArtifactDialogMode, ArtifactFormValues } from '../components/ArtifactUploadDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import FlatcarFetchDialog from '../components/FlatcarFetchDialog.vue'
+import type { FlatcarFetchValues } from '../components/FlatcarFetchDialog.vue'
+import MediaVerifyProgress from '../components/MediaVerifyProgress.vue'
 import { useArtifactsStore } from '../stores/artifacts'
 import { formatBytes } from '../utils/bytes'
 
 const store = useArtifactsStore()
 const {
-  artifacts,
+  artifactRows,
   total,
   loading,
   error,
   uploading,
+  fetching,
+  mediaEvents,
   transfers,
   transfersFilename,
   transfersLoading,
@@ -38,18 +43,37 @@ const KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
   initrd: 'Initrd',
   ipxe_bin: 'iPXE binary',
   other: 'Other',
+  flatcar_image: 'Flatcar image',
+  signature: 'Signature',
 }
 const KIND_COLORS: Readonly<Record<ArtifactKind, string>> = {
   kernel: 'primary',
   initrd: 'indigo',
   ipxe_bin: 'teal',
   other: 'grey',
+  flatcar_image: 'blue',
+  signature: 'blue-grey',
+}
+
+// Vuetify starts every group collapsed; open each group once when its header
+// first renders, so a later collapse by the operator sticks.
+const autoOpened = new Set<string>()
+const GroupAutoOpen = defineComponent({
+  props: { open: { type: Function, required: true } },
+  setup(props) {
+    onMounted(() => props.open())
+    return () => null
+  },
+})
+
+function autoOpenGroup(key: string, toggle: () => void): void {
+  autoOpened.add(key)
+  toggle()
 }
 
 const artifactHeaders = [
   { title: 'Filename', key: 'filename', sortable: false },
   { title: 'Kind', key: 'kind', sortable: false },
-  { title: 'Release', key: 'ubuntu_release', sortable: false },
   { title: 'Size', key: 'size_bytes', sortable: false },
   { title: 'SHA-256', key: 'sha256', sortable: false },
   { title: 'Actions', key: 'actions', sortable: false, align: 'end' as const },
@@ -125,7 +149,9 @@ async function onDialogSave(values: ArtifactFormValues): Promise<void> {
     }
     dialogOpen.value = false
   } catch (e: unknown) {
-    if (e instanceof ApiError && e.details) {
+    if (e instanceof ApiError && e.reason === 'SIGNATURE_INVALID') {
+      dialogServerErrors.value = { signature: e.message }
+    } else if (e instanceof ApiError && e.details) {
       dialogServerErrors.value = e.details
     }
     // Non-field errors surface via the store error snackbar.
@@ -159,6 +185,29 @@ async function onConfirmDelete(): Promise<void> {
   }
 }
 
+// --- Fetch Flatcar ---
+const fetchOpen = ref(false)
+const fetchError = ref<string | null>(null)
+const lastFetch = ref<FlatcarFetchResult | null>(null)
+
+function openFetch(): void {
+  fetchError.value = null
+  fetchOpen.value = true
+}
+
+async function onFetch(values: FlatcarFetchValues): Promise<void> {
+  fetchError.value = null
+  try {
+    lastFetch.value = await store.fetchFlatcar(values.channel, values.version)
+    fetchOpen.value = false
+  } catch (e: unknown) {
+    fetchError.value = e instanceof Error ? e.message : 'Fetch failed'
+  }
+}
+
+onMounted(() => store.subscribeMediaVerify())
+onUnmounted(() => store.unsubscribeMediaVerify())
+
 // --- Transfers ---
 function refreshTransfers(): void {
   void store.fetchTransfers()
@@ -179,7 +228,7 @@ watch(error, (message) => {
   <v-card border rounded="lg" variant="flat">
     <v-card-item>
       <v-card-title>Boot Files</v-card-title>
-      <v-card-subtitle>Kernel, initrd and iPXE artifacts</v-card-subtitle>
+      <v-card-subtitle>Kernel, initrd, iPXE and Flatcar artifacts</v-card-subtitle>
     </v-card-item>
 
     <v-tabs v-model="tab" class="px-4">
@@ -193,6 +242,15 @@ watch(error, (message) => {
         <v-toolbar color="transparent" density="comfortable">
           <v-spacer />
           <v-btn
+            class="mr-2"
+            data-testid="fetch-flatcar-btn"
+            prepend-icon="mdi-cloud-download-outline"
+            variant="tonal"
+            @click="openFetch"
+          >
+            Fetch Flatcar
+          </v-btn>
+          <v-btn
             class="mr-4"
             color="primary"
             data-testid="upload-btn"
@@ -203,10 +261,13 @@ watch(error, (message) => {
           </v-btn>
         </v-toolbar>
 
+        <MediaVerifyProgress :events="mediaEvents" :last-fetch="lastFetch" />
+
         <v-data-table-server
+          :group-by="[{ key: 'group', order: 'asc' }]"
           :headers="artifactHeaders"
           item-value="id"
-          :items="artifacts"
+          :items="artifactRows"
           :items-length="total"
           :loading="loading"
           @update:options="onArtifactOptions"
@@ -219,8 +280,24 @@ watch(error, (message) => {
               {{ KIND_LABELS[item.kind] }}
             </v-chip>
           </template>
-          <template #[`item.ubuntu_release`]="{ item }">
-            {{ item.ubuntu_release ?? '—' }}
+          <template #group-header="{ item, columns, toggleGroup, isGroupOpen }">
+            <tr>
+              <td class="group-header" :colspan="columns.length">
+                <GroupAutoOpen
+                  v-if="!isGroupOpen(item) && !autoOpened.has(String(item.value))"
+                  :open="() => autoOpenGroup(String(item.value), () => toggleGroup(item))"
+                />
+                <v-btn
+                  :icon="isGroupOpen(item) ? 'mdi-chevron-down' : 'mdi-chevron-right'"
+                  size="small"
+                  variant="text"
+                  @click="toggleGroup(item)"
+                />
+                <span class="font-weight-medium" data-testid="artifact-group">{{
+                  item.value
+                }}</span>
+              </td>
+            </tr>
           </template>
           <template #[`item.size_bytes`]="{ item }">
             {{ formatBytes(item.size_bytes) }}
@@ -238,6 +315,7 @@ watch(error, (message) => {
           </template>
           <template #[`item.actions`]="{ item }">
             <v-btn
+              v-if="item.os_family !== 'flatcar'"
               icon="mdi-swap-horizontal"
               size="small"
               title="Replace"
@@ -334,6 +412,13 @@ watch(error, (message) => {
     @save="onDialogSave"
   />
 
+  <FlatcarFetchDialog
+    v-model="fetchOpen"
+    :busy="fetching"
+    :error-text="fetchError"
+    @fetch="onFetch"
+  />
+
   <ConfirmDialog
     :busy="deleteBusy"
     confirm-color="red"
@@ -351,6 +436,10 @@ watch(error, (message) => {
 </template>
 
 <style scoped>
+.group-header {
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+
 .text-mono {
   font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }

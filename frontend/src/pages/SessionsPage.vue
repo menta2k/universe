@@ -18,6 +18,7 @@ const { sessions, total, stateFilter, loading, error, current, timeline, evidenc
 
 const STATE_OPTIONS: readonly { title: string; value: SessionState }[] = [
   { title: 'Active', value: 'active' },
+  { title: 'Verifying', value: 'verifying' },
   { title: 'Completed', value: 'completed' },
   { title: 'Failed', value: 'failed' },
   { title: 'Stale', value: 'stale' },

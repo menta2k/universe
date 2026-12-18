@@ -19,6 +19,35 @@ type SeedPayload struct {
 	SessionID    string `json:"session_id"`
 	MachineID    string `json:"machine_id"`
 	PasswordHash string `json:"password_hash"`
+	// Flatcar fields (002-flatcar). All omitempty, so 001 Ubuntu payloads
+	// encode and resolve exactly as before.
+	OSFamily       string `json:"os_family,omitempty"`
+	FlatcarVersion string `json:"flatcar_version,omitempty"`
+	// Purpose is "install" (empty) or "verify" (first-boot verification).
+	Purpose string `json:"purpose,omitempty"`
+	// VerifyToken is the verify token issued for this install, reused on
+	// Ignition retries (research R12).
+	VerifyToken string `json:"verify_token,omitempty"`
+}
+
+// Token purposes.
+const (
+	PurposeInstall = "install"
+	PurposeVerify  = "verify"
+)
+
+// IsInstall reports whether the token authorizes the install path (seed,
+// Ignition, report); legacy payloads have no purpose and are install tokens.
+func (p *SeedPayload) IsInstall() bool { return p.Purpose == "" || p.Purpose == PurposeInstall }
+
+// Tokens is the token store the boot server uses (Valkey in production).
+type Tokens interface {
+	Issue(ctx context.Context, p SeedPayload) (string, error)
+	IssueTTL(ctx context.Context, p SeedPayload, ttl time.Duration) (string, error)
+	Resolve(ctx context.Context, token string) (*SeedPayload, error)
+	Extend(ctx context.Context, token string, ttl time.Duration) error
+	Update(ctx context.Context, token string, p SeedPayload) error
+	Invalidate(ctx context.Context, token string) error
 }
 
 // TokenStore issues and resolves single-use seed tokens (Valkey, TTL'd).
@@ -35,6 +64,11 @@ func seedKey(token string) string { return "seedtoken:" + token }
 
 // Issue creates a token bound to the payload with the configured TTL.
 func (s *TokenStore) Issue(ctx context.Context, p SeedPayload) (string, error) {
+	return s.IssueTTL(ctx, p, s.ttl)
+}
+
+// IssueTTL creates a token bound to the payload with an explicit TTL.
+func (s *TokenStore) IssueTTL(ctx context.Context, p SeedPayload, ttl time.Duration) (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("generate seed token: %w", err)
@@ -44,7 +78,7 @@ func (s *TokenStore) Issue(ctx context.Context, p SeedPayload) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal seed payload: %w", err)
 	}
-	cmd := s.vk.B().Set().Key(seedKey(token)).Value(string(raw)).Ex(s.ttl).Build()
+	cmd := s.vk.B().Set().Key(seedKey(token)).Value(string(raw)).Ex(ttl).Build()
 	if err := s.vk.Do(ctx, cmd).Error(); err != nil {
 		return "", fmt.Errorf("store seed token: %w", err)
 	}
@@ -73,6 +107,28 @@ func (s *TokenStore) Invalidate(ctx context.Context, token string) error {
 	cmd := s.vk.B().Del().Key(seedKey(token)).Build()
 	if err := s.vk.Do(ctx, cmd).Error(); err != nil {
 		return fmt.Errorf("invalidate seed token: %w", err)
+	}
+	return nil
+}
+
+// Extend resets a token's expiry to ttl from now (EXPIRE).
+func (s *TokenStore) Extend(ctx context.Context, token string, ttl time.Duration) error {
+	cmd := s.vk.B().Expire().Key(seedKey(token)).Seconds(int64(ttl / time.Second)).Build()
+	if err := s.vk.Do(ctx, cmd).Error(); err != nil {
+		return fmt.Errorf("extend seed token: %w", err)
+	}
+	return nil
+}
+
+// Update replaces a live token's payload, keeping its TTL (SET XX KEEPTTL).
+func (s *TokenStore) Update(ctx context.Context, token string, p SeedPayload) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("marshal seed payload: %w", err)
+	}
+	cmd := s.vk.B().Set().Key(seedKey(token)).Value(string(raw)).Xx().Keepttl().Build()
+	if err := s.vk.Do(ctx, cmd).Error(); err != nil {
+		return fmt.Errorf("update seed token: %w", err)
 	}
 	return nil
 }

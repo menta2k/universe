@@ -4,9 +4,20 @@
  * them into objects on read and expects callers to serialise them back to
  * strings (via ProfileInput) on write. `listProfiles` keeps its list-only
  * signature so the machine dialog and machines page can populate selects.
+ *
+ * Profiles are either Ubuntu or Flatcar (`os_family`). The create/update
+ * payload is a union so each family only sends the fields it supports: the
+ * server rejects Ubuntu-only fields on a Flatcar profile and vice versa.
  */
 import { request } from './http'
-import type { Profile, StorageLayout, UbuntuRelease } from './types'
+import type {
+  FlatcarChannel,
+  OSFamily,
+  Profile,
+  ProfileRelease,
+  StorageLayout,
+  UbuntuRelease,
+} from './types'
 
 const BASE = '/api/v1/profiles'
 
@@ -26,22 +37,12 @@ export interface ProfileListPage {
   readonly meta: PageMeta
 }
 
-/** Create/update payload. storage_layout and network_config are JSON strings. */
-export interface ProfileInput {
+/** Fields shared by both OS families. */
+interface ProfileInputBase {
   readonly name: string
-  readonly ubuntu_release: UbuntuRelease
-  readonly keyboard_layout: string
-  readonly keyboard_variant: string
-  readonly locale: string
-  readonly timezone: string
-  readonly storage_layout: string
-  readonly network_config: string
-  readonly packages: readonly string[]
   readonly ssh_authorized_keys: readonly string[]
-  readonly user_data_template: string | null
-  readonly late_commands: readonly string[]
   readonly kernel_cmdline_extra: string
-  /** Login account for the installed OS; empty keeps the default ("ubuntu"). */
+  /** Login account; empty keeps the default ("ubuntu", or "core" on Flatcar). */
   readonly install_username: string
   /** Plaintext password, hashed server-side. Empty on update keeps the current one. */
   readonly password?: string
@@ -51,9 +52,48 @@ export interface ProfileInput {
   readonly default_dns: readonly string[]
 }
 
+/** Ubuntu create/update payload. storage_layout and network_config are JSON strings. */
+export interface UbuntuProfileInput extends ProfileInputBase {
+  /** Omitted by legacy callers: the server defaults to ubuntu (create) or keeps it (update). */
+  readonly os_family?: 'ubuntu'
+  readonly release?: UbuntuRelease
+  /** Legacy field, used by the server only when `release` is empty. */
+  readonly ubuntu_release?: UbuntuRelease
+  readonly keyboard_layout: string
+  readonly keyboard_variant: string
+  readonly locale: string
+  readonly timezone: string
+  readonly storage_layout: string
+  readonly network_config: string
+  readonly packages: readonly string[]
+  readonly user_data_template: string | null
+  readonly late_commands: readonly string[]
+}
+
+/** Flatcar create/update payload: no Ubuntu-only fields. */
+export interface FlatcarProfileInput extends ProfileInputBase {
+  readonly os_family: 'flatcar'
+  readonly release: FlatcarChannel
+  /** Pinned "NNNN.N.N"; empty means newest stored for the channel. */
+  readonly flatcar_version: string
+  readonly install_disk: string
+  readonly firewall_allow: readonly string[]
+  readonly butane_extra: string
+}
+
+export type ProfileInput = UbuntuProfileInput | FlatcarProfileInput
+
 export interface ProfilePreview {
+  /** Autoinstall YAML (Ubuntu) or pretty-printed Ignition JSON (Flatcar). */
   readonly user_data: string
   readonly cmdline: string
+  readonly warnings: readonly string[]
+}
+
+interface WireProfilePreview {
+  readonly user_data?: string
+  readonly cmdline?: string
+  readonly warnings?: readonly string[]
 }
 
 /** Wire shape: JSON-string layout/config, protojson may stringify int64 fields. */
@@ -61,7 +101,13 @@ interface WireProfile {
   readonly id: string
   readonly name: string
   readonly version?: number | string
-  readonly ubuntu_release: UbuntuRelease
+  readonly os_family?: string
+  readonly release?: string
+  readonly ubuntu_release?: string
+  readonly flatcar_version?: string
+  readonly install_disk?: string
+  readonly firewall_allow?: readonly string[]
+  readonly butane_extra?: string
   readonly keyboard_layout?: string
   readonly keyboard_variant?: string
   readonly locale?: string
@@ -112,12 +158,34 @@ function parseStorageLayout(value: string | undefined): StorageLayout {
   return layout
 }
 
+function normalizeUbuntuRelease(value: string | undefined): UbuntuRelease | '' {
+  return value === 'jammy' || value === 'noble' ? value : ''
+}
+
+/** Old profiles predate os_family: anything that isn't "flatcar" is Ubuntu. */
+function normalizeOSFamily(value: string | undefined): OSFamily {
+  return value === 'flatcar' ? 'flatcar' : 'ubuntu'
+}
+
+function normalizeRelease(wire: WireProfile, family: OSFamily): ProfileRelease {
+  const release = wire.release || wire.ubuntu_release || ''
+  if (family === 'flatcar') return release === 'beta' || release === 'alpha' ? release : 'stable'
+  return normalizeUbuntuRelease(release) || 'noble'
+}
+
 function normalizeProfile(wire: WireProfile): Profile {
+  const family = normalizeOSFamily(wire.os_family)
   return {
     id: wire.id,
     name: wire.name,
     version: Number(wire.version ?? 1),
-    ubuntu_release: wire.ubuntu_release,
+    os_family: family,
+    release: normalizeRelease(wire, family),
+    ubuntu_release: normalizeUbuntuRelease(wire.ubuntu_release),
+    flatcar_version: wire.flatcar_version ?? '',
+    install_disk: wire.install_disk ?? '',
+    firewall_allow: wire.firewall_allow ?? [],
+    butane_extra: wire.butane_extra ?? '',
     keyboard_layout: wire.keyboard_layout ?? 'us',
     keyboard_variant: wire.keyboard_variant ?? '',
     locale: wire.locale ?? 'en_US.UTF-8',
@@ -176,10 +244,15 @@ export async function updateProfile(id: string, input: ProfileInput): Promise<Pr
   return normalizeProfile(data)
 }
 
-export async function cloneProfile(id: string, newName: string): Promise<Profile> {
+/** Clone a profile; `osFamily` converts it, resetting fields that don't apply. */
+export async function cloneProfile(
+  id: string,
+  newName: string,
+  osFamily?: OSFamily,
+): Promise<Profile> {
   const data = await request<WireProfile>(`${BASE}/${encodeURIComponent(id)}/clone`, {
     method: 'POST',
-    body: { new_name: newName },
+    body: osFamily ? { new_name: newName, os_family: osFamily } : { new_name: newName },
   })
   return normalizeProfile(data)
 }
@@ -189,8 +262,13 @@ export function removeProfile(id: string): Promise<void> {
 }
 
 export async function previewProfile(id: string, machineId?: string): Promise<ProfilePreview> {
-  return request<ProfilePreview>(`${BASE}/${encodeURIComponent(id)}/preview`, {
+  const data = await request<WireProfilePreview>(`${BASE}/${encodeURIComponent(id)}/preview`, {
     method: 'POST',
     body: machineId ? { machine_id: machineId } : {},
   })
+  return {
+    user_data: data.user_data ?? '',
+    cmdline: data.cmdline ?? '',
+    warnings: data.warnings ?? [],
+  }
 }

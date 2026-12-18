@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
@@ -33,12 +36,19 @@ func mapArtifactErr(err error) error {
 	if errors.Is(err, biz.ErrArtifactInUse) {
 		return server.ErrConflict("artifact is referenced by a profile release set")
 	}
+	if errors.Is(err, biz.ErrSignatureInvalid) {
+		return server.ErrSignatureInvalid(err.Error())
+	}
+	if errors.Is(err, biz.ErrUpstreamUnavailable) {
+		return server.ErrUpstreamUnavailable(err.Error())
+	}
 	return mapErr(err)
 }
 
 func toArtifactReply(a *biz.Artifact) *v1.BootArtifact {
 	return &v1.BootArtifact{
 		Id: a.ID, Kind: string(a.Kind), UbuntuRelease: string(a.UbuntuRelease),
+		OsFamily: string(a.OSFamily), Release: a.Release, Version: a.Version,
 		Filename: a.Filename, SizeBytes: a.SizeBytes, Sha256: a.SHA256,
 		UploadedBy: a.UploadedBy,
 		CreatedAt:  timestamppb.New(a.CreatedAt), UpdatedAt: timestamppb.New(a.UpdatedAt),
@@ -95,14 +105,20 @@ func (s *ArtifactService) ListTransfers(ctx context.Context, req *v1.ListTransfe
 // It is intended to be passed to server.NewHTTPServer as a registrar.
 func (s *ArtifactService) RegisterMultipart(srv *khttp.Server) {
 	r := srv.Route("/")
-	r.POST("/api/v1/artifacts", func(ctx khttp.Context) error {
-		s.UploadHandler(ctx.Response(), ctx.Request())
-		return nil
+	r.POST("/api/v1/artifacts", s.withMiddleware)
+	r.PUT("/api/v1/artifacts/{id}", s.withMiddleware)
+}
+
+// withMiddleware runs the upload through the server's middleware chain
+// (auth, audit, ...). Raw routes skip that chain unless invoked explicitly,
+// which left uploads unauthenticated and unattributed.
+func (s *ArtifactService) withMiddleware(ctx khttp.Context) error {
+	h := ctx.Middleware(func(c context.Context, _ any) (any, error) {
+		s.UploadHandler(ctx.Response(), ctx.Request().WithContext(c))
+		return nil, nil
 	})
-	r.PUT("/api/v1/artifacts/{id}", func(ctx khttp.Context) error {
-		s.UploadHandler(ctx.Response(), ctx.Request())
-		return nil
-	})
+	_, err := h(ctx, nil)
+	return err
 }
 
 // UploadHandler parses a multipart form (fields: kind, ubuntu_release; file
@@ -126,6 +142,11 @@ func (s *ArtifactService) UploadHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = file.Close() }()
 
+	if r.FormValue("os_family") == string(biz.OSFlatcar) {
+		s.uploadFlatcar(w, r, file)
+		return
+	}
+
 	in := biz.UploadInput{
 		Kind:          biz.ArtifactKind(r.FormValue("kind")),
 		UbuntuRelease: biz.UbuntuRelease(r.FormValue("ubuntu_release")),
@@ -143,6 +164,53 @@ func (s *ArtifactService) UploadHandler(w http.ResponseWriter, r *http.Request) 
 	_ = server.ResponseEncoder(w, r, toArtifactReply(art))
 }
 
+// uploadFlatcar handles os_family=flatcar uploads: the optional "signature"
+// part is the detached OpenPGP signature of "file" (C3).
+func (s *ArtifactService) uploadFlatcar(w http.ResponseWriter, r *http.Request, file multipart.File) {
+	in := biz.FlatcarUploadInput{
+		Kind:    biz.ArtifactKind(r.FormValue("kind")),
+		Release: r.FormValue("release"),
+		Version: r.FormValue("version"),
+	}
+	if op, ok := server.OperatorFromContext(r.Context()); ok {
+		in.UploadedBy = op.ID
+	}
+	sig, err := readSignaturePart(r)
+	if err != nil {
+		server.ErrorEncoder(w, r, server.ErrSignatureInvalid(err.Error()))
+		return
+	}
+	art, err := s.artifacts.UploadFlatcar(r.Context(), in, file, sig)
+	if err != nil {
+		server.ErrorEncoder(w, r, mapArtifactErr(err))
+		return
+	}
+	_ = server.ResponseEncoder(w, r, toArtifactReply(art))
+}
+
+// maxSignatureBytes bounds the signature part (real ones are < 1 KiB).
+const maxSignatureBytes = 1 << 20
+
+// readSignaturePart returns the "signature" part, or nil when absent.
+func readSignaturePart(r *http.Request) ([]byte, error) {
+	f, _, err := r.FormFile("signature")
+	if errors.Is(err, http.ErrMissingFile) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read signature part: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxSignatureBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read signature part: %w", err)
+	}
+	if len(b) > maxSignatureBytes {
+		return nil, errors.New("signature part is too large")
+	}
+	return b, nil
+}
+
 // multipartMemoryBytes bounds the in-memory portion of a parsed multipart form;
 // larger file parts spill to temp files. bufferGraceBytes lets the body reader
 // admit the file up to the cap plus small field/boundary overhead so the store
@@ -151,3 +219,17 @@ const (
 	multipartMemoryBytes = 16 << 20 // 16 MiB
 	bufferGraceBytes     = 1 << 20  // 1 MiB
 )
+
+// FetchFlatcar resolves a channel/version and downloads and verifies the set
+// in the background; progress arrives as media_verify events.
+func (s *ArtifactService) FetchFlatcar(ctx context.Context, req *v1.FetchFlatcarRequest) (*v1.FetchFlatcarReply, error) {
+	operator := ""
+	if op, ok := server.OperatorFromContext(ctx); ok {
+		operator = op.ID
+	}
+	version, state, err := s.artifacts.FetchFlatcar(ctx, req.GetChannel(), req.GetVersion(), operator)
+	if err != nil {
+		return nil, mapArtifactErr(err)
+	}
+	return &v1.FetchFlatcarReply{Channel: req.GetChannel(), Version: version, State: state}, nil
+}

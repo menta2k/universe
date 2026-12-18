@@ -8,7 +8,7 @@ import { ref } from 'vue'
 
 import * as profilesApi from '../api/profiles'
 import type { ProfileInput, ProfilePreview } from '../api/profiles'
-import type { Profile } from '../api/types'
+import type { OSFamily, Profile } from '../api/types'
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -69,8 +69,8 @@ export const useProfilesStore = defineStore('profiles', () => {
     return updated
   }
 
-  async function cloneProfile(id: string, newName: string): Promise<Profile> {
-    const created = await mutate(() => profilesApi.cloneProfile(id, newName))
+  async function cloneProfile(id: string, newName: string, osFamily?: OSFamily): Promise<Profile> {
+    const created = await mutate(() => profilesApi.cloneProfile(id, newName, osFamily))
     await fetchProfiles()
     return created
   }

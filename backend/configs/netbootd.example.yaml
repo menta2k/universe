@@ -70,6 +70,21 @@ boot_files:
   # iso_urls:
   #   noble: "http://mirror.local/ubuntu-24.04-live-server-amd64.iso"
 
+  # Flatcar Container Linux (002-flatcar, amd64 only). Every file is verified
+  # against the Flatcar image signing key before it is stored or served.
+  flatcar:
+    auto_fetch: false
+    channels: []                 # e.g. [stable] — kept at the channel's current version
+    pinned: []                   # e.g. [{channel: stable, version: "4757.2.5"}]
+    base_url: ""                 # default https://{channel}.release.flatcar-linux.net/amd64-usr
+    signing_key_file: ""         # default: embedded key F88CFEDE…0593B34A
+
+boot:
+  debug: false                   # adds flatcar.autologin to Flatcar kernel cmdlines
+  verify_url: ""                 # base URL installed hosts reach for /boot/verify; default external_boot_url
+  verify_timeout: "30m"          # verifying -> failed (verify_timeout)
+  flatcar_install_timeout: "90m" # Flatcar install bound from its Ignition fetch
+
 # Created on first start if no operator exists. Change the password immediately.
 bootstrap_operator:
   username: "admin"

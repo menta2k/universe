@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../../src/api/http'
-import type { ProfileInput } from '../../src/api/profiles'
+import type { FlatcarProfileInput, ProfileInput } from '../../src/api/profiles'
 import { useProfilesStore } from '../../src/stores/profiles'
 
 const wireProfile = {
@@ -236,5 +236,148 @@ describe('stores/profiles', () => {
     expect(url).toBe(`/api/v1/profiles/${wireProfile.id}/preview`)
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body as string)).toEqual({ machine_id: 'm-1' })
+  })
+})
+
+describe('stores/profiles (flatcar)', () => {
+  const fetchMock = vi.fn()
+
+  const wireFlatcar = {
+    id: 'p-0000-4000-8000-0000000000fc',
+    name: 'k8s-node',
+    version: 1,
+    os_family: 'flatcar',
+    release: 'stable',
+    ubuntu_release: '',
+    flatcar_version: '4081.2.0',
+    install_disk: '/dev/disk/by-id/nvme-a',
+    firewall_allow: ['tcp/6443', 'udp/30000-32767'],
+    butane_extra: 'variant: flatcar\nversion: 1.1.0\n',
+    ssh_authorized_keys: ['ssh-ed25519 AAAA'],
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+  }
+
+  const flatcarInput: FlatcarProfileInput = {
+    name: 'k8s-node',
+    os_family: 'flatcar',
+    release: 'stable',
+    flatcar_version: '',
+    install_disk: '/dev/sda',
+    firewall_allow: ['tcp/6443'],
+    butane_extra: '',
+    ssh_authorized_keys: ['ssh-ed25519 AAAA'],
+    install_username: '',
+    default_dns: [],
+    kernel_cmdline_extra: '',
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    fetchMock.mockReset()
+    vi.unstubAllGlobals()
+  })
+
+  it('normalises the flatcar fields of a wire profile', async () => {
+    fetchMock.mockResolvedValueOnce(listResponse([wireFlatcar]))
+    const store = useProfilesStore()
+    await store.fetchProfiles()
+
+    const profile = store.profiles[0]
+    expect(profile.os_family).toBe('flatcar')
+    expect(profile.release).toBe('stable')
+    expect(profile.flatcar_version).toBe('4081.2.0')
+    expect(profile.install_disk).toBe('/dev/disk/by-id/nvme-a')
+    expect(profile.firewall_allow).toEqual(['tcp/6443', 'udp/30000-32767'])
+    expect(profile.butane_extra).toContain('variant: flatcar')
+  })
+
+  it('treats a legacy profile without os_family as ubuntu with its ubuntu_release', async () => {
+    fetchMock.mockResolvedValueOnce(listResponse([wireProfile]))
+    const store = useProfilesStore()
+    await store.fetchProfiles()
+
+    const profile = store.profiles[0]
+    expect(profile.os_family).toBe('ubuntu')
+    expect(profile.release).toBe('noble')
+    expect(profile.firewall_allow).toEqual([])
+    expect(profile.install_disk).toBe('')
+    expect(profile.butane_extra).toBe('')
+  })
+
+  it('createProfile sends only the flatcar and shared fields for a flatcar profile', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: wireFlatcar, error: null }))
+      .mockResolvedValueOnce(listResponse([wireFlatcar]))
+    const store = useProfilesStore()
+    await store.createProfile(flatcarInput)
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(body).toEqual(flatcarInput)
+    for (const key of ['storage_layout', 'network_config', 'packages', 'late_commands', 'locale'])
+      expect(body).not.toHaveProperty(key)
+  })
+
+  it('createProfile passes indexed firewall and butane field errors through', async () => {
+    const details = { 'firewall_allow[1]': 'invalid entry', butane_extra: 'conflicts with sshd' }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          data: null,
+          error: { reason: 'VALIDATION_FAILED', message: 'validation failed', details },
+        },
+        422,
+      ),
+    )
+    const store = useProfilesStore()
+    const failure = await store
+      .createProfile(flatcarInput)
+      .then(() => null)
+      .catch((e: unknown) => e)
+
+    expect((failure as ApiError).details).toEqual(details)
+  })
+
+  it('cloneProfile sends the target os_family when converting', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: wireFlatcar, error: null }))
+      .mockResolvedValueOnce(listResponse([wireFlatcar]))
+    const store = useProfilesStore()
+    await store.cloneProfile(wireProfile.id, 'k8s-node', 'flatcar')
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({ new_name: 'k8s-node', os_family: 'flatcar' })
+  })
+
+  it('previewProfile returns the warnings, defaulting to an empty list', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          success: true,
+          data: {
+            user_data: '{"ignition":{"version":"3.4.0"}}',
+            cmdline: '',
+            warnings: ['no DNS configured'],
+          },
+          error: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          success: true,
+          data: { user_data: '#cloud-config', cmdline: '' },
+          error: null,
+        }),
+      )
+    const store = useProfilesStore()
+
+    expect((await store.previewProfile(wireFlatcar.id)).warnings).toEqual(['no DNS configured'])
+    expect((await store.previewProfile(wireProfile.id)).warnings).toEqual([])
   })
 })

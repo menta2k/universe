@@ -49,6 +49,7 @@ message Profile {
   string id = 1;
   string name = 2;
   int32 version = 3;
+  // Legacy (kept for old clients): mirrors release for ubuntu profiles, empty for flatcar.
   string ubuntu_release = 4; // jammy | noble
   string storage_layout = 5; // JSON: {mode: lvm|direct|custom, custom: ...}
   string network_config = 6; // JSON, netplan-shaped
@@ -67,10 +68,17 @@ message Profile {
   string install_username = 19; // login account; empty => "ubuntu"
   bool has_password = 20;       // whether a login password is set (hash never returned)
   repeated string default_dns = 21; // fallback DNS for machine production networks
+  string os_family = 22;       // ubuntu | flatcar (immutable after create)
+  string release = 23;         // ubuntu: jammy|noble; flatcar: stable|beta|alpha
+  string flatcar_version = 24; // flatcar: pinned version, empty = newest stored for the channel
+  string install_disk = 25;    // flatcar: target disk, default /dev/sda
+  string butane_extra = 26;    // flatcar: optional Butane merged into the target config
+  repeated string firewall_allow = 27; // flatcar: extra inbound ports, e.g. tcp/6443
 }
 
 message ProfileInput {
   string name = 1;
+  // Legacy (kept for old clients): used only when release is empty (back-compat).
   string ubuntu_release = 2;
   string storage_layout = 3;
   string network_config = 4;
@@ -90,6 +98,12 @@ message ProfileInput {
   string password = 15;
   bool clear_password = 16;
   repeated string default_dns = 17;
+  string os_family = 18; // empty = ubuntu (create) or unchanged (update); changing it is rejected
+  string release = 19;
+  string flatcar_version = 20;
+  string install_disk = 21;
+  string butane_extra = 22;
+  repeated string firewall_allow = 23;
 }
 
 message GetProfileRequest {
@@ -104,6 +118,7 @@ message UpdateProfileRequest {
 message CloneProfileRequest {
   string id = 1;
   string new_name = 2;
+  string os_family = 3; // optional: clone into the other family, resetting fields that don't apply
 }
 
 message PreviewProfileRequest {
@@ -112,8 +127,11 @@ message PreviewProfileRequest {
 }
 
 message PreviewProfileReply {
-  string user_data = 1; // rendered autoinstall YAML, credentials redacted
+  // Rendered document, credentials redacted: autoinstall YAML for ubuntu,
+  // Ignition install config JSON (target config decoded inline) for flatcar.
+  string user_data = 1;
   string cmdline = 2;
+  repeated string warnings = 3;
 }
 
 message ListProfilesReply {

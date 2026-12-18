@@ -1,0 +1,39 @@
+#cloud-config
+autoinstall:
+    error-commands:
+        - wget -qO- --post-data=status=error http://10.0.0.1:8082/boot/report/tok123
+    identity:
+        hostname: worker-01
+        password: $6$rounds=4096$salt$hashedpw
+        username: ubuntu
+    keyboard:
+        layout: gb
+        variant: ""
+    late-commands:
+        - curtin in-target -- systemctl enable foo
+        - curtin in-target -- touch /done
+        - curtin in-target -- sh -c 'set -e; PROV=aa:bb:cc:dd:ee:ff; PROD=; for d in /sys/class/net/*; do [ -e "$d/device" ] || continue; m=$(cat "$d/address" 2>/dev/null); [ -z "$m" ] && continue; [ "$m" = "$PROV" ] && continue; PROD=$m; break; done; [ -n "$PROD" ] || { echo netbootd:no-production-nic >&2; exit 1; }; rm -f /etc/netplan/*.yaml; printf %s bmV0d29yazoKICB2ZXJzaW9uOiAyCiAgZXRoZXJuZXRzOgogICAgcHJvZDoKICAgICAgbWF0Y2g6CiAgICAgICAgbWFjYWRkcmVzczogIl9fUFJPRF9NQUNfXyIKICAgICAgc2V0LW5hbWU6IGV0aDAKICAgICAgYWRkcmVzc2VzOiBbIjEwLjAuMC4xMC8yNCJdCiAgICAgIHJvdXRlczoKICAgICAgICAtIHRvOiBkZWZhdWx0CiAgICAgICAgICB2aWE6ICIxMC4wLjAuMSIKICAgICAgbmFtZXNlcnZlcnM6CiAgICAgICAgYWRkcmVzc2VzOiBbIjkuOS45LjkiXQogICAgcHJvdjoKICAgICAgbWF0Y2g6CiAgICAgICAgbWFjYWRkcmVzczogImFhOmJiOmNjOmRkOmVlOmZmIgogICAgICBzZXQtbmFtZTogZXRoMQogICAgICBhY3RpdmF0aW9uLW1vZGU6ICJvZmYiCg== | base64 -d | sed "s/__PROD_MAC__/$PROD/" > /etc/netplan/00-netbootd.yaml; chmod 600 /etc/netplan/00-netbootd.yaml'
+        - curtin in-target -- sh -c 'set -e; mkdir -p /etc/cloud/cloud.cfg.d; printf %s bmV0d29yazoge2NvbmZpZzogZGlzYWJsZWR9Cg== | base64 -d > /etc/cloud/cloud.cfg.d/99-netbootd-disable-network.cfg'
+        - wget -qO- --post-data=status=ok http://10.0.0.1:8082/boot/report/tok123
+    locale: en_GB.UTF-8
+    packages:
+        - curl
+        - openssh-server
+    ssh:
+        allow-pw: false
+        authorized-keys:
+            - ssh-ed25519 AAAA key1
+            - ssh-rsa BBBB key2
+        install-server: true
+    storage:
+        layout:
+            name: lvm
+    timezone: Europe/London
+    version: 1
+
+---meta-data---
+instance-id: sess-42
+local-hostname: worker-01
+
+---cmdline---
+autoinstall ds=nocloud;s=http://10.0.0.1:8082/boot/seed/tok123/

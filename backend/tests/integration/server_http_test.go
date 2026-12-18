@@ -25,8 +25,23 @@ import (
 // runs it on an ephemeral port, returning its base URL. This exercises the
 // server wiring, auth middleware, audit, encoders, hardening, and the machine/
 // profile/dhcp/session service RPCs end-to-end over HTTP.
-func startFullServer(t *testing.T, env *testenv.Env) string {
+// fullServerOpts customizes startFullServer; the zero value is the default.
+type fullServerOpts struct {
+	artifactRoot string                                         // default t.TempDir()
+	artifacts    func(*biz.ArtifactUsecase, *biz.EventRecorder) // extra usecase wiring
+	// fetcher, when set, builds the Flatcar fetcher over the server's store.
+	fetcher func(*data.ArtifactStore, *biz.EventRecorder) biz.FlatcarFetchStarter
+}
+
+func startFullServer(t *testing.T, env *testenv.Env, opts ...fullServerOpts) string {
 	t.Helper()
+	var o fullServerOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.artifactRoot == "" {
+		o.artifactRoot = t.TempDir()
+	}
 	log := testLog()
 	addr := freePort(t)
 	cfg := &conf.Config{}
@@ -48,7 +63,17 @@ func startFullServer(t *testing.T, env *testenv.Env) string {
 	dhcpRepo := data.NewDhcpConfigRepo(env.Data)
 	dhcpUC := biz.NewDhcpConfigUsecase(dhcpRepo, data.NewLeaseRepo(env.Data), dhcpRepo, nil, log)
 	sessionsUC := biz.NewSessionQueryUsecase(data.NewSessionQueryRepo(env.Data))
-	artifactsUC := biz.NewArtifactUsecase(mustArtifactStore(t, env), data.NewTransferRepo(env.Data), log)
+	artifactStore, err := data.NewArtifactStore(env.Data, o.artifactRoot, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactsUC := biz.NewArtifactUsecase(artifactStore, data.NewTransferRepo(env.Data), log)
+	if o.artifacts != nil {
+		o.artifacts(artifactsUC, events)
+	}
+	if o.fetcher != nil {
+		artifactsUC.EnableFlatcarFetch(o.fetcher(artifactStore, events))
+	}
 
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
@@ -90,15 +115,6 @@ func startFullServer(t *testing.T, env *testenv.Env) string {
 type autoinstallValidator struct{}
 
 func (autoinstallValidator) Validate(*biz.Profile) error { return nil }
-
-func mustArtifactStore(t *testing.T, env *testenv.Env) *data.ArtifactStore {
-	t.Helper()
-	store, err := data.NewArtifactStore(env.Data, t.TempDir(), 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store
-}
 
 func TestFullServerHTTPFlow(t *testing.T) {
 	env := testenv.Start(t)

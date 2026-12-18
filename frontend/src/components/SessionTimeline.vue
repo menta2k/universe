@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /**
  * Ordered phase timeline for a provisioning session. While the session is
- * `active` it opens a live SSE subscription (via the sessions store) so new
+ * `active` or `verifying` it opens a live SSE subscription (via the sessions store) so new
  * phases appear without a reload (SC-004); the subscription is torn down on
  * unmount and as soon as the session reaches a terminal state.
  *
- * A read-only evidence viewer is shown for `failed` / `stale` sessions.
+ * A read-only evidence viewer is shown for `failed` / `stale` sessions, and a
+ * Flatcar `verify_report` event renders its first-boot checks as a list.
  */
 import { computed, onBeforeUnmount, watch } from 'vue'
 
@@ -37,7 +38,48 @@ const orderedEvents = computed<readonly ProvisioningEvent[]>(() =>
   [...props.timeline].sort((a, b) => a.time.localeCompare(b.time)),
 )
 
-const isActive = computed(() => props.session?.state === 'active')
+const isActive = computed(
+  () => props.session?.state === 'active' || props.session?.state === 'verifying',
+)
+
+interface CheckRow {
+  readonly name: string
+  readonly ok: boolean
+  readonly detail: string
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+/** First-boot checks plus the server's SSH probe, or null when not a verify report. */
+function verifyRows(event: ProvisioningEvent): readonly CheckRow[] | null {
+  if (event.phase !== 'verify_report') return null
+  const rows: CheckRow[] = []
+  const checks = Array.isArray(event.detail.checks) ? event.detail.checks : []
+  for (const raw of checks) {
+    const check = asRecord(raw)
+    if (!check) continue
+    rows.push({
+      name: String(check.name ?? ''),
+      ok: check.ok === true,
+      detail: typeof check.detail === 'string' ? check.detail : '',
+    })
+  }
+  const probe = asRecord(event.detail.ssh_probe)
+  if (probe) {
+    const target = String(probe.target ?? '')
+    const error = typeof probe.error === 'string' ? probe.error : ''
+    rows.push({
+      name: 'SSH probe',
+      ok: probe.ok === true,
+      detail: [target, error].filter(Boolean).join(' — '),
+    })
+  }
+  return rows
+}
 
 const showEvidence = computed(
   () =>
@@ -104,7 +146,32 @@ onBeforeUnmount(() => store.unsubscribeLive())
             {{ event.outcome }}
           </v-chip>
         </div>
-        <div v-if="detailText(event.detail)" class="text-caption text-medium-emphasis text-mono">
+        <v-list v-if="verifyRows(event)" class="py-0" density="compact">
+          <v-list-item
+            v-for="row in verifyRows(event)"
+            :key="row.name"
+            class="px-0"
+            data-test="verify-check"
+            :data-ok="String(row.ok)"
+            min-height="24"
+          >
+            <template #prepend>
+              <v-icon
+                :color="row.ok ? 'success' : 'error'"
+                :icon="row.ok ? 'mdi-check-circle' : 'mdi-close-circle'"
+                size="small"
+              />
+            </template>
+            <span class="text-mono text-caption">{{ row.name }}</span>
+            <span v-if="row.detail" class="text-caption text-medium-emphasis ml-2">
+              {{ row.detail }}
+            </span>
+          </v-list-item>
+        </v-list>
+        <div
+          v-else-if="detailText(event.detail)"
+          class="text-caption text-medium-emphasis text-mono"
+        >
           {{ detailText(event.detail) }}
         </div>
       </v-timeline-item>

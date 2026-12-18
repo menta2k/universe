@@ -81,6 +81,24 @@ func Migrate(dsn string) error {
 	return nil
 }
 
+// MigrateTo migrates the database up or down to exactly version (tests and
+// operator rollbacks).
+func MigrateTo(dsn string, version uint) error {
+	src, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		return fmt.Errorf("open embedded migrations: %w", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, migrateDSN(dsn))
+	if err != nil {
+		return fmt.Errorf("init migrator: %w", err)
+	}
+	defer m.Close()
+	if err := m.Migrate(version); err != nil && err != migrate.ErrNoChange {
+		return fmt.Errorf("migrate to %d: %w", version, err)
+	}
+	return nil
+}
+
 // migrateDSN rewrites a postgres:// DSN for golang-migrate's pgx/v5 driver.
 func migrateDSN(dsn string) string {
 	return "pgx5://" + trimScheme(dsn)

@@ -31,7 +31,7 @@ type ProvisioningSession struct {
 	MachineMac     string                 `protobuf:"bytes,4,opt,name=machine_mac,json=machineMac,proto3" json:"machine_mac,omitempty"`
 	ProfileId      string                 `protobuf:"bytes,5,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
 	ProfileVersion int32                  `protobuf:"varint,6,opt,name=profile_version,json=profileVersion,proto3" json:"profile_version,omitempty"`
-	State          string                 `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"` // active | completed | failed | stale
+	State          string                 `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"` // active | verifying | completed | failed | stale
 	StartedAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	EndedAt        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
 	FailurePhase   string                 `protobuf:"bytes,10,opt,name=failure_phase,json=failurePhase,proto3" json:"failure_phase,omitempty"`

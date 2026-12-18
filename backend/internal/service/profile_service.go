@@ -11,6 +11,7 @@ import (
 	v1 "github.com/menta2k/universe/backend/api/netboot/v1"
 	"github.com/menta2k/universe/backend/internal/biz"
 	"github.com/menta2k/universe/backend/internal/netboot/autoinstall"
+	"github.com/menta2k/universe/backend/internal/netboot/ignition"
 	"github.com/menta2k/universe/backend/internal/server"
 )
 
@@ -18,10 +19,22 @@ type ProfileService struct {
 	v1.UnimplementedProfileServiceServer
 	profiles *biz.ProfileUsecase
 	machines *biz.MachineUsecase
+	// Flatcar preview context (nil versions: every preview warns that no
+	// boot files are stored).
+	versions  biz.FlatcarVersionSource
+	bootURL   string
+	verifyURL string
 }
 
 func NewProfileService(profiles *biz.ProfileUsecase, machines *biz.MachineUsecase) *ProfileService {
 	return &ProfileService{profiles: profiles, machines: machines}
+}
+
+// WithFlatcarPreview supplies what a Flatcar preview needs: the stored
+// versions and the boot/verify base URLs the rendered config would use.
+func (s *ProfileService) WithFlatcarPreview(versions biz.FlatcarVersionSource, bootURL, verifyURL string) *ProfileService {
+	s.versions, s.bootURL, s.verifyURL = versions, bootURL, verifyURL
+	return s
 }
 
 func mapProfileErr(err error) error {
@@ -41,6 +54,9 @@ func toProfileReply(p *biz.Profile) *v1.Profile {
 	return &v1.Profile{
 		Id: p.ID, Name: p.Name, Version: int32(p.Version),
 		UbuntuRelease: string(p.UbuntuRelease),
+		OsFamily:      string(p.OSFamily), Release: p.Release,
+		FlatcarVersion: p.FlatcarVersion, InstallDisk: p.InstallDisk,
+		FirewallAllow: p.FirewallAllow, ButaneExtra: p.ButaneExtra,
 		StorageLayout: string(storage), NetworkConfig: string(network),
 		Packages: p.Packages, SshAuthorizedKeys: p.SSHAuthorizedKeys,
 		UserDataTemplate: p.UserDataTemplate, LateCommands: p.LateCommands,
@@ -49,7 +65,7 @@ func toProfileReply(p *biz.Profile) *v1.Profile {
 		Locale: p.Locale, Timezone: p.Timezone,
 		InstallUsername: p.InstallUsername, HasPassword: p.InstallPasswordHash != "",
 		DefaultDns: p.DefaultDNS,
-		CreatedAt: timestamppb.New(p.CreatedAt), UpdatedAt: timestamppb.New(p.UpdatedAt),
+		CreatedAt:  timestamppb.New(p.CreatedAt), UpdatedAt: timestamppb.New(p.UpdatedAt),
 		AssignedMachines: p.AssignedMachines,
 	}
 }
@@ -58,6 +74,9 @@ func toProfileReply(p *biz.Profile) *v1.Profile {
 func parseInput(in *v1.ProfileInput) (biz.ProfileInput, error) {
 	out := biz.ProfileInput{
 		Name: in.GetName(), UbuntuRelease: biz.UbuntuRelease(in.GetUbuntuRelease()),
+		OSFamily: biz.OSFamily(in.GetOsFamily()), Release: in.GetRelease(),
+		FlatcarVersion: in.GetFlatcarVersion(), InstallDisk: in.GetInstallDisk(),
+		FirewallAllow: in.GetFirewallAllow(), ButaneExtra: in.GetButaneExtra(),
 		Packages: in.GetPackages(), SSHAuthorizedKeys: in.GetSshAuthorizedKeys(),
 		UserDataTemplate: in.GetUserDataTemplate(), LateCommands: in.GetLateCommands(),
 		KernelCmdlineExtra: in.GetKernelCmdlineExtra(),
@@ -128,7 +147,7 @@ func (s *ProfileService) UpdateProfile(ctx context.Context, req *v1.UpdateProfil
 }
 
 func (s *ProfileService) CloneProfile(ctx context.Context, req *v1.CloneProfileRequest) (*v1.Profile, error) {
-	p, err := s.profiles.Clone(ctx, req.GetId(), req.GetNewName())
+	p, err := s.profiles.Clone(ctx, req.GetId(), req.GetNewName(), biz.OSFamily(req.GetOsFamily()))
 	if err != nil {
 		return nil, mapProfileErr(err)
 	}
@@ -154,10 +173,32 @@ func (s *ProfileService) PreviewProfile(ctx context.Context, req *v1.PreviewProf
 			return nil, mapErr(err)
 		}
 	}
+	if p.OSFamily == biz.OSFlatcar {
+		return s.previewFlatcar(ctx, machine, p)
+	}
 	userData, cmdline, err := autoinstall.PreviewRedacted(machine, p)
 	if err != nil {
 		return nil, server.ErrValidation("profile does not render to a valid document",
 			map[string]string{"user_data_template": err.Error()})
 	}
 	return &v1.PreviewProfileReply{UserData: userData, Cmdline: cmdline}, nil
+}
+
+func (s *ProfileService) previewFlatcar(ctx context.Context, machine *biz.Machine, p *biz.Profile) (*v1.PreviewProfileReply, error) {
+	version := ""
+	if s.versions != nil {
+		v, err := biz.ResolveFlatcarVersion(ctx, s.versions, p)
+		if err != nil && !errors.Is(err, biz.ErrNoFlatcarFiles) {
+			return nil, mapErr(err)
+		}
+		version = v
+	}
+	res, err := ignition.Preview(ignition.PreviewInput{
+		Machine: machine, Profile: p, BootURL: s.bootURL, VerifyURL: s.verifyURL, FlatcarVersion: version,
+	})
+	if err != nil {
+		return nil, server.ErrValidation("profile does not render to a valid document",
+			map[string]string{"butane_extra": err.Error()})
+	}
+	return &v1.PreviewProfileReply{UserData: res.Config, Cmdline: res.Cmdline, Warnings: res.Warnings}, nil
 }

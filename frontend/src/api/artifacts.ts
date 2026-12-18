@@ -1,12 +1,13 @@
 /**
- * ArtifactService client: boot-file CRUD (kernel, initrd, iPXE binaries) plus
+ * ArtifactService client: boot-file CRUD (kernel, initrd, iPXE binaries,
+ * Flatcar images and signatures), the Flatcar fetch trigger, plus
  * TFTP/HTTP transfer activity. Uploads and replacements are raw multipart
  * requests; everything else flows through the shared JSON http helper.
  * int64 wire fields (sizes, byte counts, meta.total) arrive as strings under
  * protojson and are coerced with Number().
  */
 import { nestPageQuery, request, requestMultipart } from './http'
-import type { ArtifactKind, BootArtifact, UbuntuRelease } from './types'
+import type { ArtifactKind, BootArtifact, FlatcarChannel, OSFamily, UbuntuRelease } from './types'
 
 const BASE = '/api/v1/artifacts'
 
@@ -42,6 +43,23 @@ export interface ArtifactUploadInput {
   readonly kind: ArtifactKind
   readonly ubuntu_release: UbuntuRelease | ''
   readonly file: File
+  /** Omitted or "ubuntu" keeps the original Ubuntu upload form. */
+  readonly os_family?: OSFamily
+  /** Flatcar channel. */
+  readonly release?: string
+  /** Flatcar version. */
+  readonly version?: string
+  /** Detached OpenPGP signature of `file` (required for Flatcar). */
+  readonly signature?: File
+}
+
+export type FlatcarFetchState = 'accepted' | 'already_present' | 'in_progress'
+
+export interface FlatcarFetchResult {
+  readonly channel: string
+  /** The resolved version (the channel's current one when none was asked for). */
+  readonly version: string
+  readonly state: FlatcarFetchState
 }
 
 /** Wire shapes: protojson serialises int64 fields as strings. */
@@ -55,6 +73,9 @@ interface WireArtifact {
   readonly id: string
   readonly kind: ArtifactKind
   readonly ubuntu_release?: string
+  readonly os_family?: string
+  readonly release?: string
+  readonly version?: string
   readonly filename: string
   readonly size_bytes?: number | string
   readonly sha256: string
@@ -95,11 +116,20 @@ function normalizeRelease(value: string | undefined): UbuntuRelease | null {
   return value === 'jammy' || value === 'noble' ? value : null
 }
 
+/** Legacy rows predate os_family: a row with an Ubuntu release is Ubuntu. */
+function normalizeOSFamily(wire: WireArtifact): OSFamily | '' {
+  if (wire.os_family === 'flatcar' || wire.os_family === 'ubuntu') return wire.os_family
+  return normalizeRelease(wire.ubuntu_release) ? 'ubuntu' : ''
+}
+
 function normalizeArtifact(wire: WireArtifact): BootArtifact {
   return {
     id: wire.id,
     kind: wire.kind,
     ubuntu_release: normalizeRelease(wire.ubuntu_release),
+    os_family: normalizeOSFamily(wire),
+    release: wire.release || wire.ubuntu_release || '',
+    version: wire.version ?? '',
     filename: wire.filename,
     size_bytes: Number(wire.size_bytes ?? 0),
     sha256: wire.sha256,
@@ -140,6 +170,15 @@ export async function getArtifact(id: string): Promise<BootArtifact> {
 
 function buildUploadForm(input: ArtifactUploadInput): FormData {
   const form = new FormData()
+  if (input.os_family === 'flatcar') {
+    form.append('os_family', 'flatcar')
+    form.append('kind', input.kind)
+    form.append('release', input.release ?? '')
+    form.append('version', input.version ?? '')
+    form.append('file', input.file)
+    if (input.signature) form.append('signature', input.signature)
+    return form
+  }
   form.append('kind', input.kind)
   form.append('ubuntu_release', input.ubuntu_release)
   form.append('file', input.file)
@@ -163,6 +202,33 @@ export async function replaceArtifact(
     { method: 'PUT' },
   )
   return normalizeArtifact(data)
+}
+
+interface WireFetchReply {
+  readonly channel?: string
+  readonly version?: string
+  readonly state?: string
+}
+
+/**
+ * Ask the server to download and verify a Flatcar version (empty = the
+ * channel's current one). Progress arrives as `media_verify` SSE events.
+ */
+export async function fetchFlatcar(
+  channel: FlatcarChannel,
+  version = '',
+): Promise<FlatcarFetchResult> {
+  const trimmed = version.trim()
+  const data = await request<WireFetchReply>(`${BASE}/flatcar:fetch`, {
+    method: 'POST',
+    body: trimmed ? { channel, version: trimmed } : { channel },
+  })
+  const state = data.state
+  return {
+    channel: data.channel ?? channel,
+    version: data.version ?? trimmed,
+    state: state === 'already_present' || state === 'in_progress' ? state : 'accepted',
+  }
 }
 
 export function deleteArtifact(id: string): Promise<void> {

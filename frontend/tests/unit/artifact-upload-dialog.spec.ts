@@ -10,9 +10,13 @@ import type { ArtifactFormValues } from '../../src/components/ArtifactUploadDial
 /** Shape exposed by the component via defineExpose for tests. */
 interface DialogVm {
   form: {
+    os_family: 'ubuntu' | 'flatcar'
     kind: string
     ubuntu_release: string
+    release: string
+    version: string
     file: File | null
+    signature: File | null
   }
   localErrors: Readonly<Record<string, string>>
   submit: () => void
@@ -110,5 +114,81 @@ describe('components/ArtifactUploadDialog', () => {
     expect(values.kind).toBe('kernel')
     expect(values.ubuntu_release).toBe('noble')
     expect(values.file).toBe(file)
+  })
+
+  it('offers the Flatcar image kind only for Flatcar uploads', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm & {
+      kindOptions: readonly { value: string }[]
+    }
+    expect(vm.kindOptions.map((o) => o.value)).not.toContain('flatcar_image')
+
+    vm.form.os_family = 'flatcar'
+    await wrapper.vm.$nextTick()
+    expect(vm.kindOptions.map((o) => o.value)).toEqual(['kernel', 'initrd', 'flatcar_image'])
+  })
+
+  it('requires a signature, channel and well-formed version for Flatcar files', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+
+    vm.form.os_family = 'flatcar'
+    await wrapper.vm.$nextTick()
+    vm.form.kind = 'flatcar_image'
+    vm.form.release = ''
+    vm.form.version = 'current'
+    vm.form.file = sampleFile()
+    vm.form.signature = null
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.signature).toMatch(/signature/i)
+    expect(vm.localErrors.release).toBeDefined()
+    expect(vm.localErrors.version).toBeDefined()
+  })
+
+  it('emits the Flatcar fields and the signature file', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+    const file = sampleFile()
+    const signature = new File([new Uint8Array([7])], 'image.bin.bz2.sig')
+
+    vm.form.os_family = 'flatcar'
+    await wrapper.vm.$nextTick()
+    vm.form.kind = 'flatcar_image'
+    vm.form.release = 'stable'
+    vm.form.version = '4081.2.0'
+    vm.form.file = file
+    vm.form.signature = signature
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    const values = wrapper.emitted('save')?.[0]?.[0] as ArtifactFormValues
+    expect(values).toMatchObject({
+      os_family: 'flatcar',
+      kind: 'flatcar_image',
+      release: 'stable',
+      version: '4081.2.0',
+      ubuntu_release: '',
+    })
+    expect(values.file).toBe(file)
+    expect(values.signature).toBe(signature)
+  })
+
+  it('does not send Flatcar fields for an Ubuntu upload', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as DialogVm
+
+    vm.form.kind = 'initrd'
+    vm.form.ubuntu_release = 'jammy'
+    vm.form.file = sampleFile()
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    const values = wrapper.emitted('save')?.[0]?.[0] as ArtifactFormValues
+    expect(values.os_family).toBe('ubuntu')
+    expect(values.signature).toBeUndefined()
+    expect(values.release).toBeUndefined()
   })
 })

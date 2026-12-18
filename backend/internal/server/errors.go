@@ -42,6 +42,16 @@ func ErrDhcpDisabled() *errors.Error {
 		"DHCP service is disabled; enable it before provisioning")
 }
 
+// ErrSignatureInvalid is a 400 for a missing or bad detached signature.
+func ErrSignatureInvalid(msg string) *errors.Error {
+	return errors.New(http.StatusBadRequest, reason(v1.ErrorReason_SIGNATURE_INVALID), msg)
+}
+
+// ErrUpstreamUnavailable is a 502 when the Flatcar release server fails.
+func ErrUpstreamUnavailable(msg string) *errors.Error {
+	return errors.New(http.StatusBadGateway, reason(v1.ErrorReason_UPSTREAM_UNAVAILABLE), msg)
+}
+
 func ErrTooManyRequests() *errors.Error {
 	return errors.New(http.StatusTooManyRequests, "RATE_LIMITED", "too many requests")
 }

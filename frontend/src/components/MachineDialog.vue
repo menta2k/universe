@@ -170,15 +170,14 @@ const title = computed(() => {
 })
 
 const profileItems = computed(() =>
-  profiles.value.map((p) => ({ title: `${p.name} (${p.ubuntu_release})`, value: p.id })),
+  profiles.value.map((p) => ({ title: `${p.name} (${p.os_family} ${p.release})`, value: p.id })),
 )
 
 /** Local validation, evaluated per field (empty array = valid). */
 const localErrors = computed<Readonly<Record<string, string>>>(() => {
   const errors: Record<string, string> = {}
   if (!form.value.mac.trim()) errors.mac = 'MAC address is required'
-  else if (!MAC_REGEX.test(form.value.mac.trim()))
-    errors.mac = 'Enter a MAC like aa:bb:cc:dd:ee:ff'
+  else if (!MAC_REGEX.test(form.value.mac.trim())) errors.mac = 'Enter a MAC like aa:bb:cc:dd:ee:ff'
   if (!form.value.name.trim()) errors.name = 'Name is required'
   else if (!HOSTNAME_REGEX.test(form.value.name.trim()))
     errors.name = 'Enter a valid hostname (letters, digits, hyphens)'
@@ -347,7 +346,10 @@ defineExpose({ form, submit, localErrors })
               label="Network"
               variant="outlined"
             />
-            <div v-if="form.networkMode !== 'inherit'" class="text-caption text-medium-emphasis mb-2">
+            <div
+              v-if="form.networkMode !== 'inherit'"
+              class="text-caption text-medium-emphasis mb-2"
+            >
               Overrides the profile's network for this machine only.
             </div>
 

@@ -9,10 +9,11 @@ func newSessionUC(t *testing.T) (*SessionUsecase, *MachineUsecase, *fakeSessionR
 	t.Helper()
 	machines := newFakeMachineRepo()
 	sessions := newFakeSessionRepo()
+	profiles := newFakeProfileRepo()
 	events := NewEventRecorder(&fakeEventRepo{}, &fakePublisher{}, testLogger())
-	machineUC := NewMachineUsecase(machines, sessions, newFakeProfileRepo(),
+	machineUC := NewMachineUsecase(machines, sessions, profiles,
 		&fakeGate{enabled: true}, events, testLogger())
-	return NewSessionUsecase(sessions, machines, events, testLogger()), machineUC, sessions, machines
+	return NewSessionUsecase(sessions, machines, profiles, events, testLogger()), machineUC, sessions, machines
 }
 
 func armMachine(t *testing.T, uc *MachineUsecase) *Machine {

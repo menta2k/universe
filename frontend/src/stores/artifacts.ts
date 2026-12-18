@@ -1,14 +1,24 @@
 /**
- * Artifacts store: server-paginated boot-file list, TFTP/HTTP transfer
- * activity, and upload/replace/delete actions. Components never call the
- * artifacts API directly. All state updates replace arrays/objects immutably.
+ * Artifacts store: server-paginated boot-file list (grouped by OS family,
+ * release and version), TFTP/HTTP transfer activity, upload/replace/delete
+ * actions, the Flatcar fetch trigger and the live `media_verify` progress
+ * from the SSE stream. Components never call the artifacts API directly.
+ * All state updates replace arrays/objects immutably.
  */
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import * as artifactsApi from '../api/artifacts'
-import type { ArtifactUploadInput, Transfer } from '../api/artifacts'
-import type { BootArtifact } from '../api/types'
+import type { ArtifactUploadInput, FlatcarFetchResult, Transfer } from '../api/artifacts'
+import type { BootArtifact, FlatcarChannel, ProvisioningEvent } from '../api/types'
+import { openEventStream, type CloseStream } from '../plugins/sse'
+import { groupArtifacts } from '../utils/artifacts'
+import { debounce } from '../utils/debounce'
+
+/** Keep the progress list short: it is a live feed, not a history. */
+const MAX_MEDIA_EVENTS = 50
+/** Coalesce the per-file "ok" events of one fetch into a single list refresh. */
+const REFRESH_DELAY_MS = 1500
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -24,6 +34,11 @@ export const useArtifactsStore = defineStore('artifacts', () => {
   const error = ref<string | null>(null)
 
   const uploading = ref(false)
+  const fetching = ref(false)
+  const mediaEvents = ref<readonly ProvisioningEvent[]>([])
+  let closeMediaStream: CloseStream | null = null
+
+  const artifactRows = computed(() => groupArtifacts(artifacts.value))
 
   const transfers = ref<readonly Transfer[]>([])
   const transfersTotal = ref(0)
@@ -87,6 +102,45 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     await fetchArtifacts()
   }
 
+  async function fetchFlatcar(
+    channel: FlatcarChannel,
+    version: string,
+  ): Promise<FlatcarFetchResult> {
+    fetching.value = true
+    try {
+      return await mutate(() => artifactsApi.fetchFlatcar(channel, version))
+    } finally {
+      fetching.value = false
+    }
+  }
+
+  const refreshSoon = debounce(() => void fetchArtifacts(), REFRESH_DELAY_MS)
+
+  function onMediaEvent(event: ProvisioningEvent): void {
+    if (event.phase !== 'media_verify') return
+    mediaEvents.value = [event, ...mediaEvents.value].slice(0, MAX_MEDIA_EVENTS)
+    if (event.outcome === 'ok') refreshSoon()
+  }
+
+  /** Follow `media_verify` events (Flatcar fetches and uploads) on the SSE stream. */
+  function subscribeMediaVerify(): void {
+    unsubscribeMediaVerify()
+    closeMediaStream = openEventStream(
+      {},
+      {
+        onEvent: onMediaEvent,
+        // Transport/parse errors are non-fatal; the browser reconnects.
+        onError: () => {},
+      },
+    )
+  }
+
+  function unsubscribeMediaVerify(): void {
+    refreshSoon.cancel()
+    closeMediaStream?.()
+    closeMediaStream = null
+  }
+
   async function fetchTransfers(): Promise<void> {
     transfersLoading.value = true
     error.value = null
@@ -115,6 +169,9 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     loading,
     error,
     uploading,
+    fetching,
+    artifactRows,
+    mediaEvents,
     transfers,
     transfersTotal,
     transfersFilename,
@@ -124,5 +181,8 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     replaceArtifact,
     deleteArtifact,
     fetchTransfers,
+    fetchFlatcar,
+    subscribeMediaVerify,
+    unsubscribeMediaVerify,
   }
 })

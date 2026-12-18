@@ -4,8 +4,11 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
-import type { ProfileInput } from '../../src/api/profiles'
+import type { FlatcarProfileInput, UbuntuProfileInput } from '../../src/api/profiles'
+import type { Profile } from '../../src/api/types'
+import FlatcarFields from '../../src/components/FlatcarFields.vue'
 import ProfileEditor from '../../src/components/ProfileEditor.vue'
+import UbuntuFields from '../../src/components/UbuntuFields.vue'
 
 interface NicVm {
   name: string
@@ -19,7 +22,16 @@ interface NicVm {
 interface EditorVm {
   form: {
     name: string
+    osFamily: 'ubuntu' | 'flatcar'
     ubuntu_release: string
+    password: string
+    flatcar: {
+      channel: string
+      version: string
+      installDisk: string
+      firewallAllow: string[]
+      butaneExtra: string
+    }
     keyboardLayout: string
     timezone: string
     storageMode: string
@@ -142,7 +154,7 @@ describe('components/ProfileEditor', () => {
 
     const saved = wrapper.emitted('save')
     expect(saved).toHaveLength(1)
-    const values = saved?.[0]?.[0] as ProfileInput
+    const values = saved?.[0]?.[0] as UbuntuProfileInput
     expect(values.name).toBe('ubuntu-server')
     expect(values.ubuntu_release).toBe('jammy')
     expect(values.keyboard_layout).toBe('gb')
@@ -175,7 +187,7 @@ describe('components/ProfileEditor', () => {
     vm.submit()
     await wrapper.vm.$nextTick()
 
-    const values = wrapper.emitted('save')?.[0]?.[0] as ProfileInput
+    const values = wrapper.emitted('save')?.[0]?.[0] as UbuntuProfileInput
     const netplan = JSON.parse(values.network_config)
     expect(netplan.ethernets.nic0.match).toEqual({ name: 'en*' })
     expect(netplan.ethernets.nic0.addresses).toEqual(['192.168.1.50/24'])
@@ -204,7 +216,7 @@ describe('components/ProfileEditor', () => {
     vm.submit()
     await wrapper.vm.$nextTick()
 
-    const values = wrapper.emitted('save')?.[0]?.[0] as ProfileInput
+    const values = wrapper.emitted('save')?.[0]?.[0] as UbuntuProfileInput
     const netplan = JSON.parse(values.network_config)
     expect(netplan.ethernets.eno1).toEqual({
       addresses: ['10.0.0.5/24'],
@@ -306,7 +318,239 @@ describe('components/ProfileEditor', () => {
     vm.submit()
     await wrapper.vm.$nextTick()
 
-    const values = wrapper.emitted('save')?.[0]?.[0] as ProfileInput
+    const values = wrapper.emitted('save')?.[0]?.[0] as UbuntuProfileInput
     expect(values.storage_layout).toBe('{"mode":"custom","custom":"config: {}"}')
+  })
+})
+
+const UBUNTU_ONLY_KEYS = [
+  'ubuntu_release',
+  'storage_layout',
+  'network_config',
+  'packages',
+  'late_commands',
+  'user_data_template',
+  'keyboard_layout',
+  'keyboard_variant',
+  'locale',
+  'timezone',
+] as const
+
+const FLATCAR_ONLY_KEYS = ['flatcar_version', 'install_disk', 'firewall_allow', 'butane_extra']
+
+function flatcarProfile(): Profile {
+  return {
+    id: 'p-fc',
+    name: 'k8s-node',
+    version: 1,
+    os_family: 'flatcar',
+    release: 'beta',
+    ubuntu_release: '',
+    flatcar_version: '4081.2.0',
+    install_disk: '/dev/nvme0n1',
+    firewall_allow: ['tcp/6443'],
+    butane_extra: 'variant: flatcar',
+    keyboard_layout: '',
+    keyboard_variant: '',
+    locale: '',
+    timezone: '',
+    storage_layout: { mode: 'lvm' },
+    network_config: {},
+    packages: [],
+    ssh_authorized_keys: ['ssh-ed25519 AAAA'],
+    user_data_template: null,
+    late_commands: [],
+    kernel_cmdline_extra: '',
+    install_username: '',
+    has_password: false,
+    created_at: '',
+    updated_at: '',
+    default_dns: [],
+    assigned_machines: 0,
+  }
+}
+
+function byTestId(id: string): HTMLElement | null {
+  return document.querySelector(`[data-testid="${id}"]`)
+}
+
+describe('components/ProfileEditor (flatcar)', () => {
+  let wrapper: ReturnType<typeof mountEditor> | null = null
+
+  beforeEach(() => {
+    // Dialogs teleport to <body>; drop any left behind by earlier suites.
+    document.body.innerHTML = ''
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('visualViewport', new EventTarget())
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    vi.unstubAllGlobals()
+  })
+
+  async function mountFlatcar(props: Parameters<typeof mountEditor>[0] = {}) {
+    wrapper = mountEditor(props)
+    const vm = wrapper.vm as unknown as EditorVm
+    vm.form.osFamily = 'flatcar'
+    await wrapper.vm.$nextTick()
+    return { w: wrapper, vm }
+  }
+
+  it('shows the Ubuntu sections by default and no Flatcar fields', () => {
+    wrapper = mountEditor()
+    expect(wrapper.findComponent(UbuntuFields).exists()).toBe(true)
+    expect(wrapper.findComponent(FlatcarFields).exists()).toBe(false)
+  })
+
+  it('selecting Flatcar hides the Ubuntu sections and shows the Flatcar fields', async () => {
+    const { w } = await mountFlatcar()
+
+    expect(w.findComponent(UbuntuFields).exists()).toBe(false)
+    expect(w.findComponent(FlatcarFields).exists()).toBe(true)
+    for (const id of [
+      'field-flatcar-channel',
+      'field-flatcar-version',
+      'field-install-disk',
+      'field-firewall',
+      'field-butane',
+    ])
+      expect(byTestId(id), id).not.toBeNull()
+    expect(byTestId('field-storage-mode')).toBeNull()
+    expect(byTestId('field-packages')).toBeNull()
+    expect(byTestId('field-keyboard')).toBeNull()
+  })
+
+  it('marks the SSH keys field required for Flatcar, even with a password', async () => {
+    const { w, vm } = await mountFlatcar()
+    expect(byTestId('ssh-keys-label')?.textContent).toMatch(/required/i)
+
+    vm.form.name = 'k8s-node'
+    vm.form.sshKeys = ['']
+    vm.form.password = 'secret-pass'
+    vm.submit()
+    await w.vm.$nextTick()
+
+    expect(w.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.ssh_authorized_keys).toMatch(/Flatcar/)
+  })
+
+  it('does not mark SSH keys required for Ubuntu', () => {
+    wrapper = mountEditor()
+    expect(byTestId('ssh-keys-label')?.textContent).not.toMatch(/required/i)
+  })
+
+  it('disables the OS selector when editing and loads the Flatcar fields', async () => {
+    wrapper = mountEditor({ mode: 'edit' as const, initial: flatcarProfile() })
+    await wrapper.vm.$nextTick()
+    const vm = wrapper.vm as unknown as EditorVm
+
+    expect(vm.form.osFamily).toBe('flatcar')
+    expect(vm.form.flatcar).toMatchObject({
+      channel: 'beta',
+      version: '4081.2.0',
+      installDisk: '/dev/nvme0n1',
+      firewallAllow: ['tcp/6443'],
+      butaneExtra: 'variant: flatcar',
+    })
+    const buttons = byTestId('field-os-family')?.querySelectorAll('button') ?? []
+    expect(buttons.length).toBe(2)
+    buttons.forEach((b) => expect(b.hasAttribute('disabled')).toBe(true))
+  })
+
+  it('keeps the OS selector enabled when creating', () => {
+    wrapper = mountEditor()
+    const buttons = byTestId('field-os-family')?.querySelectorAll('button') ?? []
+    expect(buttons.length).toBe(2)
+    buttons.forEach((b) => expect(b.hasAttribute('disabled')).toBe(false))
+  })
+
+  it('emits a Flatcar payload without any Ubuntu-only field', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.name = ' k8s-node '
+    vm.form.sshKeys = ['ssh-ed25519 AAAA']
+    vm.form.flatcar.channel = 'beta'
+    vm.form.flatcar.version = '4081.2.0'
+    vm.form.flatcar.installDisk = '/dev/disk/by-id/nvme-a'
+    vm.form.flatcar.firewallAllow = ['tcp/6443', ' udp/30000-32767 ']
+    vm.form.flatcar.butaneExtra = 'variant: flatcar\n'
+    vm.submit()
+    await w.vm.$nextTick()
+
+    const values = w.emitted('save')?.[0]?.[0] as FlatcarProfileInput
+    expect(values).toBeDefined()
+    expect(values).toMatchObject({
+      name: 'k8s-node',
+      os_family: 'flatcar',
+      release: 'beta',
+      flatcar_version: '4081.2.0',
+      install_disk: '/dev/disk/by-id/nvme-a',
+      firewall_allow: ['tcp/6443', 'udp/30000-32767'],
+      butane_extra: 'variant: flatcar\n',
+      ssh_authorized_keys: ['ssh-ed25519 AAAA'],
+    })
+    for (const key of UBUNTU_ONLY_KEYS) expect(values, key).not.toHaveProperty(key)
+  })
+
+  it('emits an Ubuntu payload without any Flatcar-only field', async () => {
+    wrapper = mountEditor()
+    const vm = wrapper.vm as unknown as EditorVm
+    vm.form.name = 'web'
+    vm.form.sshKeys = ['ssh-ed25519 AAAA']
+    vm.form.ubuntu_release = 'jammy'
+    vm.submit()
+    await wrapper.vm.$nextTick()
+
+    const values = wrapper.emitted('save')?.[0]?.[0] as UbuntuProfileInput
+    expect(values.os_family).toBe('ubuntu')
+    expect(values.release).toBe('jammy')
+    for (const key of FLATCAR_ONLY_KEYS) expect(values, key).not.toHaveProperty(key)
+  })
+
+  it('validates the install disk, version and firewall entries locally', async () => {
+    const { w, vm } = await mountFlatcar()
+    vm.form.name = 'k8s-node'
+    vm.form.sshKeys = ['ssh-ed25519 AAAA']
+    vm.form.flatcar.installDisk = '/dev/../etc/passwd'
+    vm.form.flatcar.version = 'latest'
+    vm.form.flatcar.firewallAllow = ['tcp/6443', 'http/80', 'udp/70000', 'tcp/900-800']
+    vm.submit()
+    await w.vm.$nextTick()
+
+    expect(w.emitted('save')).toBeUndefined()
+    expect(vm.localErrors.install_disk).toMatch(/\/dev/)
+    expect(vm.localErrors.flatcar_version).toBeDefined()
+    expect(vm.localErrors['firewall_allow[0]']).toBeUndefined()
+    expect(vm.localErrors['firewall_allow[1]']).toMatch(/tcp|udp/)
+    expect(vm.localErrors['firewall_allow[2]']).toBeDefined()
+    expect(vm.localErrors['firewall_allow[3]']).toBeDefined()
+  })
+
+  it('defaults the install disk to /dev/sda', async () => {
+    const { vm } = await mountFlatcar()
+    expect(vm.form.flatcar.installDisk).toBe('/dev/sda')
+  })
+
+  it('maps server field errors onto butane_extra and firewall_allow[n]', async () => {
+    const { w } = await mountFlatcar({
+      serverErrors: {
+        butane_extra: 'conflicts with the managed sshd config',
+        'firewall_allow[1]': 'port out of range',
+        install_disk: 'must be an absolute /dev path',
+      },
+    })
+    const fields = w.findComponent(FlatcarFields)
+    const errors = fields.props('errors') as Record<string, readonly string[]>
+    expect(errors.butane_extra).toEqual(['conflicts with the managed sshd config'])
+    expect(errors.install_disk).toEqual(['must be an absolute /dev path'])
+    expect(errors.firewall_allow.join(' ')).toContain('port out of range')
+
+    expect(byTestId('field-butane')?.closest('.v-input')?.textContent).toContain(
+      'conflicts with the managed sshd config',
+    )
+    expect(byTestId('field-firewall')?.closest('.v-input')?.textContent).toContain(
+      'port out of range',
+    )
   })
 })

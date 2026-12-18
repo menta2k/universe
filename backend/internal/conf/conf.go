@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,11 +15,13 @@ import (
 )
 
 const (
-	DefaultStaleSessionTimeout = 60 * time.Minute
-	DefaultEventRetentionDays  = 90
-	DefaultSeedTokenTTL        = 30 * time.Minute
-	DefaultLeaseTTL            = time.Hour
-	minBootstrapPasswordLen    = 12
+	DefaultStaleSessionTimeout   = 60 * time.Minute
+	DefaultEventRetentionDays    = 90
+	DefaultSeedTokenTTL          = 30 * time.Minute
+	DefaultLeaseTTL              = time.Hour
+	DefaultVerifyTimeout         = 30 * time.Minute
+	DefaultFlatcarInstallTimeout = 90 * time.Minute
+	minBootstrapPasswordLen      = 12
 )
 
 // Duration wraps time.Duration for YAML string parsing ("60m").
@@ -120,6 +123,43 @@ type BootFiles struct {
 	// ISOURLs optionally overrides the ISO location per release codename
 	// (for mirrors / air-gapped networks). Empty = discover from Ubuntu.
 	ISOURLs map[string]string `yaml:"iso_urls"`
+	// Flatcar configures Flatcar Container Linux boot files (002-flatcar).
+	Flatcar FlatcarFiles `yaml:"flatcar"`
+}
+
+// FlatcarFiles configures fetching and verifying Flatcar boot files.
+type FlatcarFiles struct {
+	// AutoFetch ensures the configured channels/pins at startup.
+	AutoFetch bool `yaml:"auto_fetch"`
+	// Channels to keep at their current version (stable|beta|alpha).
+	Channels []string `yaml:"channels"`
+	// Pinned extra versions; the channel selects the download host.
+	Pinned []FlatcarPin `yaml:"pinned"`
+	// BaseURL overrides https://{channel}.release.flatcar-linux.net/amd64-usr
+	// ("{channel}" is substituted) for internal mirrors.
+	BaseURL string `yaml:"base_url"`
+	// SigningKeyFile overrides the embedded Flatcar image signing key.
+	SigningKeyFile string `yaml:"signing_key_file"`
+}
+
+// FlatcarPin is one pinned Flatcar version.
+type FlatcarPin struct {
+	Channel string `yaml:"channel"`
+	Version string `yaml:"version"`
+}
+
+// Boot configures machine-facing install behaviour shared by OS families.
+type Boot struct {
+	// Debug adds flatcar.autologin to Flatcar kernel command lines.
+	Debug bool `yaml:"debug"`
+	// VerifyURL is the base URL installed hosts use for /boot/verify; empty
+	// means server.external_boot_url.
+	VerifyURL string `yaml:"verify_url"`
+	// VerifyTimeout fails sessions stuck in verifying (default 30m).
+	VerifyTimeout Duration `yaml:"verify_timeout"`
+	// FlatcarInstallTimeout bounds a Flatcar install from its Ignition fetch
+	// (default 90m); also the extended install-token TTL.
+	FlatcarInstallTimeout Duration `yaml:"flatcar_install_timeout"`
 }
 
 type BootstrapOperator struct {
@@ -135,6 +175,7 @@ type Config struct {
 	Netboot           Netboot           `yaml:"netboot"`
 	Events            Events            `yaml:"events"`
 	BootFiles         BootFiles         `yaml:"boot_files"`
+	Boot              Boot              `yaml:"boot"`
 	BootstrapOperator BootstrapOperator `yaml:"bootstrap_operator"`
 }
 
@@ -177,6 +218,12 @@ func applyDefaults(c *Config) {
 	if c.Netboot.SeedTokenTTL == "" {
 		c.Netboot.SeedTokenTTL = Duration(DefaultSeedTokenTTL.String())
 	}
+	if c.Boot.VerifyTimeout == "" {
+		c.Boot.VerifyTimeout = Duration(DefaultVerifyTimeout.String())
+	}
+	if c.Boot.FlatcarInstallTimeout == "" {
+		c.Boot.FlatcarInstallTimeout = Duration(DefaultFlatcarInstallTimeout.String())
+	}
 	if c.Netboot.LeaseTTL == "" {
 		c.Netboot.LeaseTTL = Duration(DefaultLeaseTTL.String())
 	}
@@ -213,9 +260,50 @@ func validate(c *Config) error {
 			errs = append(errs, fmt.Errorf("%s: %w", field, err))
 		}
 	}
+	errs = append(errs, validateBoot(c.Boot)...)
+	errs = append(errs, validateFlatcar(c.BootFiles.Flatcar)...)
 	if len(c.BootstrapOperator.Password) < minBootstrapPasswordLen {
 		errs = append(errs, fmt.Errorf(
 			"bootstrap_operator.password must be at least %d characters", minBootstrapPasswordLen))
 	}
 	return errors.Join(errs...)
+}
+
+var flatcarVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+func validFlatcarChannel(c string) bool { return c == "stable" || c == "beta" || c == "alpha" }
+
+func validateBoot(b Boot) []error {
+	var errs []error
+	for field, d := range map[string]Duration{
+		"boot.verify_timeout":          b.VerifyTimeout,
+		"boot.flatcar_install_timeout": b.FlatcarInstallTimeout,
+	} {
+		v, err := time.ParseDuration(string(d))
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", field, err))
+		case v <= 0:
+			errs = append(errs, fmt.Errorf("%s must be positive", field))
+		}
+	}
+	return errs
+}
+
+func validateFlatcar(f FlatcarFiles) []error {
+	var errs []error
+	for _, ch := range f.Channels {
+		if !validFlatcarChannel(ch) {
+			errs = append(errs, fmt.Errorf("boot_files.flatcar.channels: unknown channel %q", ch))
+		}
+	}
+	for i, p := range f.Pinned {
+		if !validFlatcarChannel(p.Channel) {
+			errs = append(errs, fmt.Errorf("boot_files.flatcar.pinned[%d]: unknown channel %q", i, p.Channel))
+		}
+		if !flatcarVersionRe.MatchString(p.Version) {
+			errs = append(errs, fmt.Errorf("boot_files.flatcar.pinned[%d]: version must look like 4757.2.5", i))
+		}
+	}
+	return errs
 }

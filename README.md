@@ -1,14 +1,22 @@
 # Universe — Netboot Manager
 
-Bootstraps Ubuntu-family Linux servers over the network: an authoritative DHCP
-server and a TFTP server chainload machines into iPXE, which fetches a
-per-machine kernel/initrd and a rendered Ubuntu **autoinstall** (cloud-init
-NoCloud) seed over HTTP. Machines, installation profiles, DHCP configuration,
+Bootstraps Linux servers over the network: an authoritative DHCP server and a
+TFTP server chainload machines into iPXE, which fetches a per-machine
+kernel/initrd and a rendered install config over HTTP.
+
+Supported operating systems:
+
+| OS | Releases | Installer | Notes |
+|---|---|---|---|
+| Ubuntu Server | 22.04 (jammy), 24.04 (noble) | **autoinstall** (cloud-init NoCloud seed) | |
+| Flatcar Container Linux | stable, beta, alpha channels (or a pinned version), **amd64 only** | Ignition + `flatcar-install` from a local, signature-verified mirror | hardened SSH and firewall, first-boot verification ([`specs/002-flatcar/`](specs/002-flatcar/)) |
+ Machines, installation profiles, DHCP configuration,
 boot artifacts, and full provisioning history are managed through a Go
 ([Kratos](https://go-kratos.dev/)) API and a Vue 3 + Vuetify web interface.
 
-See [`specs/001-netboot-manager/`](specs/001-netboot-manager/) for the full
-spec, plan, data model, and API contracts, and
+See [`specs/001-netboot-manager/`](specs/001-netboot-manager/) and
+[`specs/002-flatcar/`](specs/002-flatcar/) for the full spec, plan, data model,
+and API contracts, and
 [`.specify/memory/constitution.md`](.specify/memory/constitution.md) for the
 project's engineering principles.
 

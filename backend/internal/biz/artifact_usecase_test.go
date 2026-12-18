@@ -69,8 +69,20 @@ func (f *fakeArtifactRepo) Delete(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeArtifactRepo) ReferencedByRelease(context.Context, UbuntuRelease, ArtifactKind) (bool, error) {
+func (f *fakeArtifactRepo) ReferencedBy(context.Context, ArtifactKey, ArtifactKind) (bool, error) {
 	return f.referenced, f.refErr
+}
+
+func (f *fakeArtifactRepo) GetByKey(ctx context.Context, key ArtifactKey, kind ArtifactKind) (*Artifact, error) {
+	return f.GetByReleaseKind(ctx, UbuntuRelease(key.Release), kind)
+}
+
+func (f *fakeArtifactRepo) ListFlatcarVersions(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (f *fakeArtifactRepo) FlatcarVersionComplete(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func TestArtifactUsecaseUploadValidation(t *testing.T) {

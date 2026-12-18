@@ -33,6 +33,7 @@ const MACHINE_STATES: readonly StateCount<ProvisionState>[] = [
 
 const SESSION_STATES: readonly StateCount<SessionState>[] = [
   { title: 'Active', value: 'active', color: 'amber' },
+  { title: 'Verifying', value: 'verifying', color: 'info' },
   { title: 'Completed', value: 'completed', color: 'green' },
   { title: 'Failed', value: 'failed', color: 'red' },
   { title: 'Stale', value: 'stale', color: 'grey' },
@@ -45,7 +46,7 @@ const machineCounts = computed<Readonly<Record<ProvisionState, number>>>(() => {
 })
 
 const sessionCounts = computed<Readonly<Record<SessionState, number>>>(() => {
-  const counts = { active: 0, completed: 0, failed: 0, stale: 0 }
+  const counts = { active: 0, verifying: 0, completed: 0, failed: 0, stale: 0 }
   for (const session of sessionsStore.sessions) counts[session.state] += 1
   return counts
 })

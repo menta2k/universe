@@ -6,7 +6,8 @@ option go_package = "github.com/menta2k/universe/backend/api/netboot/v1;netbootv
 
 // ErrorReason values map to HTTP status codes in internal/server/errors.go:
 // VALIDATION_FAILED=422, NOT_FOUND=404, CONFLICT=409, UNAUTHENTICATED=401,
-// PERMISSION_DENIED=403, DHCP_DISABLED=412.
+// PERMISSION_DENIED=403, DHCP_DISABLED=412, UPSTREAM_UNAVAILABLE=502,
+// SIGNATURE_INVALID=400.
 enum ErrorReason {
   ERROR_REASON_UNSPECIFIED = 0;
   VALIDATION_FAILED = 1;
@@ -15,4 +16,6 @@ enum ErrorReason {
   UNAUTHENTICATED = 4;
   PERMISSION_DENIED = 5;
   DHCP_DISABLED = 6;
+  UPSTREAM_UNAVAILABLE = 7;
+  SIGNATURE_INVALID = 8;
 }

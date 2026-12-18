@@ -24,7 +24,7 @@ func TestSessionServiceTimeline(t *testing.T) {
 	sessionRepo := data.NewSessionRepo(env.Data)
 	machines := biz.NewMachineUsecase(machineRepo, sessionRepo, data.NewProfileRepo(env.Data),
 		&gate{enabled: true}, events, log)
-	sessionsUC := biz.NewSessionUsecase(sessionRepo, machineRepo, events, log)
+	sessionsUC := biz.NewSessionUsecase(sessionRepo, machineRepo, data.NewProfileRepo(env.Data), events, log)
 
 	m, err := machines.Register(ctx, biz.RegisterInput{
 		MAC: "52:54:00:cc:cc:01", Name: "timeline-node", ProfileID: profileID})

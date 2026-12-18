@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
 	kgrpc "github.com/go-kratos/kratos/v2/transport/grpc"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
 	"golang.org/x/sync/errgroup"
@@ -21,6 +23,7 @@ import (
 	"github.com/menta2k/universe/backend/internal/netboot/bootfiles"
 	"github.com/menta2k/universe/backend/internal/netboot/bootsrv"
 	"github.com/menta2k/universe/backend/internal/netboot/dhcp"
+	"github.com/menta2k/universe/backend/internal/netboot/ignition"
 	"github.com/menta2k/universe/backend/internal/netboot/nfs"
 	"github.com/menta2k/universe/backend/internal/netboot/tftp"
 	"github.com/menta2k/universe/backend/internal/server"
@@ -43,6 +46,7 @@ type app struct {
 	streamer   *server.EventStreamer
 	dhcpConfig *biz.DhcpConfigUsecase
 	bootFiles  *bootfiles.Fetcher
+	flatcar    *bootfiles.FlatcarFetcher
 
 	// NFS-root mode (low-memory netboot): loop-mount each release ISO under
 	// nfsDir/<release> and export nfsDir over NFSv3.
@@ -70,8 +74,9 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	profileRepo := data.NewProfileRepo(d)
 	machines := biz.NewMachineUsecase(machineRepo, sessionRepo, profileRepo,
 		data.NewDhcpGate(d), events, log)
-	sessions := biz.NewSessionUsecase(sessionRepo, machineRepo, events, log)
-	profiles := biz.NewProfileUsecase(profileRepo, autoinstall.NewValidator(), data.NewSha512Hasher(), log)
+	sessions := biz.NewSessionUsecase(sessionRepo, machineRepo, profileRepo, events, log)
+	profiles := biz.NewProfileUsecase(profileRepo, autoinstall.NewValidator(), data.NewSha512Hasher(), log).
+		WithButaneValidator(ignition.ExtraValidator{})
 	bootFacade := biz.NewBootFacade(machines, sessions)
 
 	artifactStore, err := data.NewArtifactStore(d, cfg.Artifacts.Root, cfg.Artifacts.MaxUploadBytes)
@@ -80,10 +85,25 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		return nil, nil, err
 	}
 	artifacts := biz.NewArtifactUsecase(artifactStore, data.NewTransferRepo(d), log)
+	// Flatcar signing keyring: the embedded key unless an override is set. A
+	// bad key file is fatal: Flatcar files must never be trusted unverified.
+	flatcarKeyring, err := bootfiles.LoadKeyring(cfg.BootFiles.Flatcar.SigningKeyFile)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("flatcar signing key: %w", err)
+	}
+	artifacts.EnableFlatcarUploads(bootfiles.NewVerifier(flatcarKeyring), events)
+	flatcarFetcher, err := newFlatcarFetcher(cfg, artifactStore, flatcarKeyring, events, log)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	artifacts.EnableFlatcarFetch(flatcarFetcher)
 	bootFileFetcher := bootfiles.New(artifactStore, bootFilesConfig(cfg), log)
 	sessionQuery := biz.NewSessionQueryUsecase(data.NewSessionQueryRepo(d))
 	sweeper := biz.NewSessionSweeper(sessionRepo, machineRepo,
-		events, cfg.Netboot.StaleSessionTimeout.Duration(), log)
+		events, cfg.Netboot.StaleSessionTimeout.Duration(), log).
+		WithFlatcarTimeouts(cfg.Boot.FlatcarInstallTimeout.Duration(), cfg.Boot.VerifyTimeout.Duration())
 
 	// DHCP runtime controller (reacts to enable/disable + config changes; FR-016).
 	dhcpConflict := dhcp.NewConflictWatcher(hostIP(cfg.Server.ExternalBootURL),
@@ -106,7 +126,8 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	// service layer
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
-	profileSvc := service.NewProfileService(profiles, machines)
+	profileSvc := service.NewProfileService(profiles, machines).
+		WithFlatcarPreview(artifactStore, cfg.Server.ExternalBootURL, cfg.Boot.VerifyURL)
 	artifactSvc := service.NewArtifactService(artifacts, cfg.Artifacts.MaxUploadBytes)
 	dhcpSvc := service.NewDhcpService(dhcpConfig)
 	sessionSvc := service.NewSessionService(sessionQuery)
@@ -154,14 +175,19 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 			NFSRoot:       cfg.BootFiles.NFSRoot,
 			NFSServerIP:   hostIP(cfg.Server.ExternalBootURL),
 			NFSExportRoot: nfsExportRoot,
+			Debug:         cfg.Boot.Debug,
+			VerifyURL:     cfg.Boot.VerifyURL,
+			VerifyTimeout: cfg.Boot.VerifyTimeout.Duration(),
+
+			FlatcarInstallTimeout: cfg.Boot.FlatcarInstallTimeout.Duration(),
 		})
 
 	return &app{
 		cfg: cfg, log: log,
 		httpSrv: httpSrv, grpcSrv: grpcSrv, tftpSrv: tftpSrv, bootSrv: bootSrv,
 		dhcpCtl: dhcpCtl, sweeper: sweeper, streamer: streamer, dhcpConfig: dhcpConfig,
-		bootFiles: bootFileFetcher,
-		nfsSrv:    nfsSrv, artifacts: artifactStore, nfsDir: nfsDir,
+		bootFiles: bootFileFetcher, flatcar: flatcarFetcher,
+		nfsSrv: nfsSrv, artifacts: artifactStore, nfsDir: nfsDir,
 		nfsReleases: configuredReleases(cfg),
 	}, cleanup, nil
 }
@@ -256,6 +282,14 @@ func (a *app) start(ctx context.Context, g *errgroup.Group) {
 	g.Go(func() error {
 		return a.sweeper.Run(ctx)
 	})
+
+	// Flatcar auto-fetch: best-effort, like the Ubuntu fetcher (T064).
+	if a.cfg.BootFiles.Flatcar.AutoFetch {
+		g.Go(func() error {
+			a.ensureFlatcar(ctx)
+			return nil
+		})
+	}
 
 	// Auto-fetch missing kernel/initrd boot files once at startup (background,
 	// non-blocking; cached artifacts persist so subsequent starts are no-ops).
@@ -358,4 +392,42 @@ func startKratos(ctx context.Context, g *errgroup.Group, log *slog.Logger, name 
 		log.Info("service stopping", "service", name)
 		return s.Stop(stopCtx)
 	})
+}
+
+// newFlatcarFetcher builds the Flatcar fetcher; downloads land in a temp dir
+// under the artifact root so stored files never cross filesystems.
+func newFlatcarFetcher(cfg *conf.Config, store *data.ArtifactStore, keyring openpgp.EntityList,
+	events *biz.EventRecorder, log *slog.Logger,
+) (*bootfiles.FlatcarFetcher, error) {
+	tmp := filepath.Join(cfg.Artifacts.Root, ".flatcar-tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, fmt.Errorf("flatcar temp dir: %w", err)
+	}
+	f, err := bootfiles.NewFlatcarFetcher(store, bootfiles.NewVerifier(keyring), events,
+		bootfiles.FlatcarFetchConfig{BaseURL: cfg.BootFiles.Flatcar.BaseURL, TempDir: tmp}, log)
+	if err != nil {
+		return nil, fmt.Errorf("flatcar fetcher: %w", err)
+	}
+	return f, nil
+}
+
+// ensureFlatcar fetches each configured channel's current version and each
+// pinned version. Errors are logged; the daemon keeps running.
+func (a *app) ensureFlatcar(ctx context.Context) {
+	type want struct{ channel, version string }
+	var wants []want
+	for _, ch := range a.cfg.BootFiles.Flatcar.Channels {
+		wants = append(wants, want{ch, ""})
+	}
+	for _, p := range a.cfg.BootFiles.Flatcar.Pinned {
+		wants = append(wants, want{p.Channel, p.Version})
+	}
+	for _, w := range wants {
+		v, state, err := a.flatcar.Ensure(ctx, w.channel, w.version, "startup")
+		if err != nil {
+			a.log.Error("flatcar auto-fetch failed", "channel", w.channel, "version", w.version, "err", err)
+			continue
+		}
+		a.log.Info("flatcar auto-fetch", "channel", w.channel, "version", v, "state", state)
+	}
 }

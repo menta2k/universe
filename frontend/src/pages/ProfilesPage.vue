@@ -2,13 +2,15 @@
 /**
  * Profiles page: server-paginated profile list with create/edit/clone/preview
  * and delete (blocked with a friendly 409 message while machines are assigned).
+ * Each row shows an OS family + release chip; clone can convert a profile to
+ * the other OS family.
  */
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { ApiError } from '../api/http'
 import type { ProfileInput } from '../api/profiles'
-import type { Profile } from '../api/types'
+import type { OSFamily, Profile } from '../api/types'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProfileEditor from '../components/ProfileEditor.vue'
 import type { ProfileEditorMode } from '../components/ProfileEditor.vue'
@@ -20,11 +22,23 @@ const { profiles, total, loading, error } = storeToRefs(store)
 
 const headers = [
   { title: 'Name', key: 'name', sortable: false },
-  { title: 'Release', key: 'ubuntu_release', sortable: false },
+  { title: 'OS / release', key: 'release', sortable: false },
   { title: 'Version', key: 'version', sortable: false },
   { title: 'Assigned machines', key: 'assigned_machines', sortable: false },
   { title: 'Actions', key: 'actions', sortable: false, align: 'end' as const },
 ]
+
+const OS_LABELS: Readonly<Record<OSFamily, string>> = { ubuntu: 'Ubuntu', flatcar: 'Flatcar' }
+const OS_COLORS: Readonly<Record<OSFamily, string>> = { ubuntu: 'deep-orange', flatcar: 'blue' }
+const OS_ITEMS = [
+  { title: 'Ubuntu', value: 'ubuntu' as const },
+  { title: 'Flatcar Container Linux', value: 'flatcar' as const },
+]
+
+function releaseLabel(profile: Profile): string {
+  const pinned = profile.os_family === 'flatcar' && profile.flatcar_version
+  return pinned ? `${profile.release} · ${profile.flatcar_version}` : profile.release
+}
 
 function onTableOptions(options: { page: number; itemsPerPage: number }): void {
   store.page = options.page
@@ -39,6 +53,7 @@ const editorInitial = ref<Profile | null>(null)
 const editorServerErrors = ref<Readonly<Record<string, string>>>({})
 const editorSaving = ref(false)
 const editingId = ref<string | null>(null)
+const savedToast = ref(false)
 
 function openCreate(): void {
   editorMode.value = 'create'
@@ -66,6 +81,7 @@ async function onEditorSave(values: ProfileInput): Promise<void> {
       await store.createProfile(values)
     }
     editorOpen.value = false
+    savedToast.value = true
   } catch (e: unknown) {
     if (e instanceof ApiError && e.details) editorServerErrors.value = e.details
     // Non-field errors surface via the store error snackbar.
@@ -77,12 +93,14 @@ async function onEditorSave(values: ProfileInput): Promise<void> {
 // --- Clone dialog ---
 const cloneTarget = ref<Profile | null>(null)
 const cloneName = ref('')
+const cloneFamily = ref<OSFamily>('ubuntu')
 const cloneBusy = ref(false)
 const cloneError = ref<string | null>(null)
 
 function openClone(profile: Profile): void {
   cloneTarget.value = profile
   cloneName.value = `${profile.name}-copy`
+  cloneFamily.value = profile.os_family
   cloneError.value = null
 }
 
@@ -92,7 +110,9 @@ async function onCloneConfirm(): Promise<void> {
   cloneBusy.value = true
   cloneError.value = null
   try {
-    await store.cloneProfile(target.id, cloneName.value.trim())
+    // Only send os_family when converting; same-family clones keep the old body.
+    const family = cloneFamily.value !== target.os_family ? cloneFamily.value : undefined
+    await store.cloneProfile(target.id, cloneName.value.trim(), family)
     cloneTarget.value = null
   } catch (e: unknown) {
     cloneError.value = e instanceof Error ? e.message : 'Clone failed'
@@ -171,6 +191,17 @@ watch(error, (message) => {
       :loading="loading"
       @update:options="onTableOptions"
     >
+      <template #[`item.release`]="{ item }">
+        <v-chip
+          :color="OS_COLORS[item.os_family]"
+          data-testid="profile-os-chip"
+          label
+          size="small"
+          variant="tonal"
+        >
+          {{ OS_LABELS[item.os_family] }} · {{ releaseLabel(item) }}
+        </v-chip>
+      </template>
       <template #[`item.assigned_machines`]="{ item }">
         <v-chip v-if="item.assigned_machines > 0" color="primary" size="small" variant="tonal">
           {{ item.assigned_machines }}
@@ -185,13 +216,7 @@ watch(error, (message) => {
           variant="text"
           @click="openPreview(item)"
         />
-        <v-btn
-          icon="mdi-pencil"
-          size="small"
-          title="Edit"
-          variant="text"
-          @click="openEdit(item)"
-        />
+        <v-btn icon="mdi-pencil" size="small" title="Edit" variant="text" @click="openEdit(item)" />
         <v-btn
           icon="mdi-content-copy"
           size="small"
@@ -226,10 +251,15 @@ watch(error, (message) => {
   <ProfilePreviewDrawer
     v-model="previewOpen"
     :profile-id="previewProfile?.id ?? null"
+    :os-family="previewProfile?.os_family"
     :profile-name="previewProfile?.name"
   />
 
-  <v-dialog :model-value="cloneTarget !== null" max-width="440" @update:model-value="cloneTarget = null">
+  <v-dialog
+    :model-value="cloneTarget !== null"
+    max-width="440"
+    @update:model-value="cloneTarget = null"
+  >
     <v-card rounded="lg">
       <v-card-title class="pt-4 px-6">Clone profile</v-card-title>
       <v-card-text class="px-6">
@@ -240,6 +270,19 @@ watch(error, (message) => {
           label="New profile name"
           variant="outlined"
           @keyup.enter="onCloneConfirm"
+        />
+        <v-select
+          v-model="cloneFamily"
+          data-testid="clone-os-family"
+          :hint="
+            cloneFamily !== cloneTarget?.os_family
+              ? 'Converting resets the settings that don\'t apply to the new OS.'
+              : ''
+          "
+          :items="OS_ITEMS"
+          label="Operating system"
+          persistent-hint
+          variant="outlined"
         />
       </v-card-text>
       <v-card-actions class="px-6 pb-4">
@@ -260,6 +303,10 @@ watch(error, (message) => {
     @confirm="onDeleteConfirm"
     @update:model-value="deleteTarget = null"
   />
+
+  <v-snackbar v-model="savedToast" color="success" data-testid="saved-toast" timeout="3000">
+    Profile saved
+  </v-snackbar>
 
   <v-snackbar v-model="snackbar" color="error" timeout="5000">
     {{ error }}

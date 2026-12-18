@@ -116,7 +116,7 @@ func newFakeSessionRepo() *fakeSessionRepo {
 
 func (f *fakeSessionRepo) Create(_ context.Context, s *Session) (*Session, error) {
 	for _, ex := range f.byID {
-		if ex.MachineID == s.MachineID && ex.State == SessionActive {
+		if ex.MachineID == s.MachineID && (ex.State == SessionActive || ex.State == SessionVerifying) {
 			return nil, errors.New("active session exists")
 		}
 	}
@@ -149,18 +149,35 @@ func (f *fakeSessionRepo) GetActiveByMachine(_ context.Context, machineID string
 	return nil, ErrEntityNotFound
 }
 
-func (f *fakeSessionRepo) Finish(_ context.Context, id string, state SessionState, phase string, _ map[string]any) error {
+func (f *fakeSessionRepo) GetOpenByMachine(_ context.Context, machineID string) (*Session, error) {
+	for _, s := range f.byID {
+		if s.MachineID == machineID && (s.State == SessionActive || s.State == SessionVerifying) {
+			cp := *s
+			return &cp, nil
+		}
+	}
+	return nil, ErrEntityNotFound
+}
+
+func (f *fakeSessionRepo) Finish(_ context.Context, id string, state SessionState, phase string, ev map[string]any) error {
 	s, ok := f.byID[id]
 	if !ok {
 		return ErrEntityNotFound
 	}
-	if s.State != SessionActive {
+	if s.State != SessionActive && s.State != SessionVerifying {
 		return nil // idempotent
 	}
 	cp := *s
 	cp.State = state
 	cp.FailurePhase = phase
 	cp.EndedAt = time.Now()
+	cp.Evidence = map[string]any{}
+	for k, v := range s.Evidence {
+		cp.Evidence[k] = v
+	}
+	for k, v := range ev {
+		cp.Evidence[k] = v
+	}
 	f.byID[id] = &cp
 	return nil
 }
@@ -168,7 +185,56 @@ func (f *fakeSessionRepo) Finish(_ context.Context, id string, state SessionStat
 func (f *fakeSessionRepo) ListActiveOlderThan(_ context.Context, cutoff time.Time) ([]*Session, error) {
 	var out []*Session
 	for _, s := range f.byID {
-		if s.State == SessionActive && s.StartedAt.Before(cutoff) {
+		if s.State == SessionActive && s.InstallStartedAt == nil && s.StartedAt.Before(cutoff) {
+			cp := *s
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeSessionRepo) MarkInstallStarted(_ context.Context, id string, at time.Time) (bool, error) {
+	s, ok := f.byID[id]
+	if !ok {
+		return false, ErrEntityNotFound
+	}
+	if s.InstallStartedAt != nil || s.State != SessionActive {
+		return false, nil
+	}
+	t := at
+	s.InstallStartedAt = &t
+	return true, nil
+}
+
+func (f *fakeSessionRepo) ListInstallingOlderThan(_ context.Context, cutoff time.Time) ([]*Session, error) {
+	var out []*Session
+	for _, s := range f.byID {
+		if s.State == SessionActive && s.InstallStartedAt != nil && s.InstallStartedAt.Before(cutoff) {
+			cp := *s
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeSessionRepo) SetVerifying(_ context.Context, id string, at time.Time) error {
+	s, ok := f.byID[id]
+	if !ok {
+		return ErrEntityNotFound
+	}
+	if s.State != SessionActive {
+		return nil
+	}
+	t := at
+	s.State = SessionVerifying
+	s.VerifyingSince = &t
+	return nil
+}
+
+func (f *fakeSessionRepo) ListVerifyingOlderThan(_ context.Context, cutoff time.Time) ([]*Session, error) {
+	var out []*Session
+	for _, s := range f.byID {
+		if s.State == SessionVerifying && s.VerifyingSince != nil && s.VerifyingSince.Before(cutoff) {
 			cp := *s
 			out = append(out, &cp)
 		}

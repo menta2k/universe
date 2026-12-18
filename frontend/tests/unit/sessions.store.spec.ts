@@ -142,6 +142,38 @@ describe('stores/sessions', () => {
     expect(url).toBe(`/api/v1/sessions/${session.id}`)
   })
 
+  it('fetchSession keeps the verifying state and verify_report check details', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: {
+          session: { ...session, state: 'verifying' },
+          timeline: [
+            {
+              time: '2026-07-18T10:00:09Z',
+              session_id: session.id,
+              machine_mac: session.machine_mac,
+              phase: 'verify_report',
+              outcome: 'ok',
+              detail: '{"checks":[{"name":"hostname","ok":true,"detail":"node-01"}]}',
+            },
+          ],
+          evidence: '{}',
+        },
+        error: null,
+      }),
+    )
+
+    const store = useSessionsStore()
+    await store.fetchSession(session.id)
+
+    expect(store.current?.state).toBe('verifying')
+    expect(store.timeline[0].phase).toBe('verify_report')
+    expect(store.timeline[0].detail).toEqual({
+      checks: [{ name: 'hostname', ok: true, detail: 'node-01' }],
+    })
+  })
+
   it('subscribeLive opens a scoped EventSource and appends events immutably', async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({

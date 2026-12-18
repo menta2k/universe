@@ -29,6 +29,10 @@ const (
 	PhaseUnknownMachine   Phase = "unknown_machine"
 	PhaseForeignDHCP      Phase = "foreign_dhcp_detected"
 	PhaseConfigChange     Phase = "config_change"
+	// PhaseMediaVerify records a Flatcar file signature check (fetch/upload).
+	PhaseMediaVerify Phase = "media_verify"
+	// PhaseVerifyReport records a Flatcar first-boot verification result.
+	PhaseVerifyReport Phase = "verify_report"
 )
 
 // Outcome is the result of an event (event_outcome enum in SQL).
@@ -46,7 +50,7 @@ var validPhases = map[Phase]bool{
 	PhaseIPXEScript: true, PhaseFileServed: true, PhaseSeedServed: true,
 	PhaseInstallReport: true, PhaseSessionCompleted: true, PhaseSessionFailed: true,
 	PhaseSessionStale: true, PhaseUnknownMachine: true, PhaseForeignDHCP: true,
-	PhaseConfigChange: true,
+	PhaseConfigChange: true, PhaseMediaVerify: true, PhaseVerifyReport: true,
 }
 
 var validOutcomes = map[Outcome]bool{OutcomeOK: true, OutcomeError: true, OutcomeDenied: true}

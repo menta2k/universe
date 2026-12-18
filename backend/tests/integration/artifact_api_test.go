@@ -90,8 +90,8 @@ func TestArtifactServiceLifecycle(t *testing.T) {
 func seedNobleProfile(t *testing.T, env *testenv.Env) {
 	t.Helper()
 	_, err := env.Data.Pool.Exec(context.Background(),
-		`INSERT INTO profiles (name, ubuntu_release, storage_layout, ssh_authorized_keys)
-		 VALUES ('noble-ref', 'noble'::ubuntu_release, '{"mode":"lvm"}'::jsonb, ARRAY['ssh-ed25519 AAAA test'])`)
+		`INSERT INTO profiles (name, release, storage_layout, ssh_authorized_keys)
+		 VALUES ('noble-ref', 'noble', '{"mode":"lvm"}'::jsonb, ARRAY['ssh-ed25519 AAAA test'])`)
 	if err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}

@@ -21,7 +21,7 @@ func seedProfile(t *testing.T, env *testenv.Env) string {
 	t.Helper()
 	var id string
 	err := env.Data.Pool.QueryRow(context.Background(),
-		`INSERT INTO profiles (name, ubuntu_release, ssh_authorized_keys)
+		`INSERT INTO profiles (name, release, ssh_authorized_keys)
 		 VALUES ('noble-default', 'noble', ARRAY['ssh-ed25519 AAAA test@example'])
 		 RETURNING id`).Scan(&id)
 	if err != nil {
@@ -39,7 +39,7 @@ func newBootStack(t *testing.T, env *testenv.Env) (*bootsrv.Server, *biz.Machine
 	profileRepo := data.NewProfileRepo(env.Data)
 	machines := biz.NewMachineUsecase(machineRepo, sessionRepo, profileRepo,
 		alwaysEnabledGate{}, events, log)
-	sessions := biz.NewSessionUsecase(sessionRepo, machineRepo, events, log)
+	sessions := biz.NewSessionUsecase(sessionRepo, machineRepo, profileRepo, events, log)
 	facade := biz.NewBootFacade(machines, sessions)
 
 	store, err := data.NewArtifactStore(env.Data, t.TempDir(), 1<<30)

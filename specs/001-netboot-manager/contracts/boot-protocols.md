@@ -1,5 +1,11 @@
 # Contract: Boot-Path Protocols (machine-facing)
 
+> **002-flatcar deltas:** Flatcar profiles add `GET /boot/ignition/{token}`,
+> `GET /boot/flatcar/{version}/{file}` (the local install mirror) and
+> `POST /boot/verify/{token}` (first-boot verification), plus a second token
+> purpose. See [`specs/002-flatcar/contracts/`](../../002-flatcar/contracts/).
+> The Ubuntu paths below are unchanged.
+
 **Feature**: 001-netboot-manager
 
 The wire contract a booting machine experiences. Patterns and quirk handling are

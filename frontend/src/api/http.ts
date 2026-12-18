@@ -32,6 +32,8 @@ export class ApiError extends Error {
     readonly status: number,
     /** Per-field validation messages from 422 responses (field -> message). */
     readonly details?: Readonly<Record<string, string>>,
+    /** Machine-readable reason, e.g. SIGNATURE_INVALID or UPSTREAM_UNAVAILABLE. */
+    readonly reason?: string,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -143,7 +145,7 @@ function toApiError(error: string | EnvelopeErrorObject | null, status: number):
   const message = error.message || error.reason || fallback
   const details =
     error.details && Object.keys(error.details).length > 0 ? { ...error.details } : undefined
-  return new ApiError(message, status, details)
+  return new ApiError(message, status, details, error.reason || undefined)
 }
 
 /** Perform a request and return the unwrapped `data` payload. */

@@ -20,7 +20,8 @@ type ProfileRepo struct {
 
 func NewProfileRepo(d *Data) *ProfileRepo { return &ProfileRepo{data: d} }
 
-const profileCols = `p.id, p.name, p.version, p.ubuntu_release, p.storage_layout,
+const profileCols = `p.id, p.name, p.version, p.os_family, p.release, p.flatcar_version,
+	p.install_disk, p.firewall_allow, p.butane_extra, p.storage_layout,
 	p.network_config, p.packages, p.ssh_authorized_keys, coalesce(p.user_data_template,''),
 	p.late_commands, p.kernel_cmdline_extra, p.keyboard_layout, p.keyboard_variant,
 	p.locale, p.timezone, p.install_username, p.install_password_hash, p.default_dns,
@@ -30,7 +31,8 @@ const profileCols = `p.id, p.name, p.version, p.ubuntu_release, p.storage_layout
 func scanProfile(row pgx.Row) (*biz.Profile, error) {
 	var p biz.Profile
 	var storage, network []byte
-	err := row.Scan(&p.ID, &p.Name, &p.Version, &p.UbuntuRelease, &storage,
+	err := row.Scan(&p.ID, &p.Name, &p.Version, &p.OSFamily, &p.Release, &p.FlatcarVersion,
+		&p.InstallDisk, &p.FirewallAllow, &p.ButaneExtra, &storage,
 		&network, &p.Packages, &p.SSHAuthorizedKeys, &p.UserDataTemplate,
 		&p.LateCommands, &p.KernelCmdlineExtra, &p.KeyboardLayout, &p.KeyboardVariant,
 		&p.Locale, &p.Timezone, &p.InstallUsername, &p.InstallPasswordHash, &p.DefaultDNS,
@@ -40,6 +42,9 @@ func scanProfile(row pgx.Row) (*biz.Profile, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan profile: %w", err)
+	}
+	if p.OSFamily == biz.OSUbuntu {
+		p.UbuntuRelease = biz.UbuntuRelease(p.Release)
 	}
 	if err := json.Unmarshal(storage, &p.StorageLayout); err != nil {
 		return nil, fmt.Errorf("decode storage layout: %w", err)
@@ -91,17 +96,19 @@ func (r *ProfileRepo) Create(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		return nil, fmt.Errorf("marshal network config: %w", err)
 	}
 	created, err := scanProfile(r.data.Pool.QueryRow(ctx,
-		`INSERT INTO profiles (name, ubuntu_release, storage_layout, network_config,
+		`INSERT INTO profiles (name, release, storage_layout, network_config,
 		   packages, ssh_authorized_keys, user_data_template, late_commands, kernel_cmdline_extra,
 		   keyboard_layout, keyboard_variant, locale, timezone, install_username, install_password_hash,
-		   default_dns)
-		 VALUES ($1, $2::ubuntu_release, $3, $4, $5, $6, NULLIF($7,''), $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		   default_dns, os_family, flatcar_version, install_disk, firewall_allow, butane_extra)
+		 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7,''), $8, $9, $10, $11, $12, $13, $14, $15, $16,
+		   $17::os_family, $18, $19, $20, $21)
 		 RETURNING `+profileColsSelf,
-		p.Name, string(p.UbuntuRelease), storage, network, orEmptySlice(p.Packages),
+		p.Name, releaseOfProfile(p), storage, network, orEmptySlice(p.Packages),
 		p.SSHAuthorizedKeys, p.UserDataTemplate, orEmptySlice(p.LateCommands),
 		p.KernelCmdlineExtra, defaultStr(p.KeyboardLayout, "us"), p.KeyboardVariant,
 		defaultStr(p.Locale, "en_US.UTF-8"), p.Timezone,
-		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS)))
+		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
+		string(familyOf(p)), p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"profiles_name_key": "profile name already in use",
@@ -134,20 +141,22 @@ func (r *ProfileRepo) Update(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		return nil, fmt.Errorf("archive revision: %w", err)
 	}
 	updated, err := scanProfile(tx.QueryRow(ctx,
-		`UPDATE profiles SET version = $2, ubuntu_release = $3::ubuntu_release,
+		`UPDATE profiles SET version = $2, release = $3,
 		   storage_layout = $4, network_config = $5, packages = $6,
 		   ssh_authorized_keys = $7, user_data_template = NULLIF($8,''),
 		   late_commands = $9, kernel_cmdline_extra = $10,
 		   keyboard_layout = $11, keyboard_variant = $12, locale = $13, timezone = $14,
 		   install_username = $15, install_password_hash = $16, default_dns = $17,
+		   flatcar_version = $18, install_disk = $19, firewall_allow = $20, butane_extra = $21,
 		   updated_at = now()
 		 WHERE id = $1 RETURNING `+profileColsSelf,
-		p.ID, p.Version, string(p.UbuntuRelease), storage, network,
+		p.ID, p.Version, releaseOfProfile(p), storage, network,
 		orEmptySlice(p.Packages), p.SSHAuthorizedKeys, p.UserDataTemplate,
 		orEmptySlice(p.LateCommands), p.KernelCmdlineExtra,
 		defaultStr(p.KeyboardLayout, "us"), p.KeyboardVariant,
 		defaultStr(p.Locale, "en_US.UTF-8"), p.Timezone,
-		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS)))
+		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
+		p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"profiles_name_key": "profile name already in use"})
@@ -175,11 +184,29 @@ func (r *ProfileRepo) Delete(ctx context.Context, id string) error {
 }
 
 // profileColsSelf is profileCols without the table alias, for RETURNING.
-const profileColsSelf = `id, name, version, ubuntu_release, storage_layout,
+const profileColsSelf = `id, name, version, os_family, release, flatcar_version,
+	install_disk, firewall_allow, butane_extra, storage_layout,
 	network_config, packages, ssh_authorized_keys, coalesce(user_data_template,''),
 	late_commands, kernel_cmdline_extra, keyboard_layout, keyboard_variant,
 	locale, timezone, install_username, install_password_hash, default_dns,
 	created_at, updated_at, 0::bigint`
+
+// familyOf defaults an unset family to Ubuntu (legacy callers).
+func familyOf(p *biz.Profile) biz.OSFamily {
+	if p.OSFamily == "" {
+		return biz.OSUbuntu
+	}
+	return p.OSFamily
+}
+
+// releaseOfProfile prefers the generic release, falling back to the legacy
+// Ubuntu release field.
+func releaseOfProfile(p *biz.Profile) string {
+	if p.Release != "" {
+		return p.Release
+	}
+	return string(p.UbuntuRelease)
+}
 
 // defaultStr returns fallback when s is empty.
 func defaultStr(s, fallback string) string {

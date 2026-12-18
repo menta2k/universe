@@ -6,6 +6,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import type { ProvisioningEvent, ProvisioningSession } from '../../src/api/types'
+import SessionStateChip from '../../src/components/SessionStateChip.vue'
 import SessionTimeline from '../../src/components/SessionTimeline.vue'
 
 class ResizeObserverStub {
@@ -107,5 +108,60 @@ describe('components/SessionTimeline', () => {
     })
 
     expect(wrapper.text()).not.toContain('Failure evidence')
+  })
+
+  it('renders a verify_report event as a pass/fail check list with details', () => {
+    const verify: ProvisioningEvent = {
+      ...event('2026-07-18T10:00:09Z', 'verify_report'),
+      outcome: 'error',
+      detail: {
+        checks: [
+          { name: 'ssh_listening', ok: true, detail: '' },
+          { name: 'firewall_active', ok: false, detail: 'nftables.service inactive' },
+        ],
+        ssh_probe: { target: '10.0.0.10:22', ok: true },
+      },
+    }
+    const wrapper = mountTimeline({
+      session: baseSession({ state: 'failed', failure_phase: 'verify_report' }),
+      timeline: [verify],
+      evidence: {},
+    })
+
+    const items = wrapper.findAll('[data-test="verify-check"]')
+    expect(items).toHaveLength(3)
+    expect(items[0].text()).toContain('ssh_listening')
+    expect(items[0].attributes('data-ok')).toBe('true')
+    expect(items[1].text()).toContain('firewall_active')
+    expect(items[1].text()).toContain('nftables.service inactive')
+    expect(items[1].attributes('data-ok')).toBe('false')
+    expect(items[2].text()).toContain('SSH probe')
+    expect(items[2].text()).toContain('10.0.0.10:22')
+    // The raw JSON dump is replaced by the list.
+    expect(wrapper.text()).not.toContain('"checks"')
+  })
+
+  it('subscribes to live updates while verifying', () => {
+    const wrapper = mountTimeline({
+      session: baseSession({ state: 'verifying', ended_at: null }),
+      timeline: [],
+      evidence: {},
+    })
+    expect(wrapper.text()).toContain('Live')
+  })
+})
+
+describe('components/SessionStateChip', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('renders the verifying state as an info chip labelled Verifying', () => {
+    const vuetify = createVuetify({ components, directives })
+    const wrapper = mount(SessionStateChip, {
+      props: { state: 'verifying' },
+      global: { plugins: [vuetify] },
+    })
+    expect(wrapper.text()).toBe('Verifying')
+    expect(wrapper.find('.v-chip').classes().join(' ')).toContain('text-info')
   })
 })

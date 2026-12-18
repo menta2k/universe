@@ -17,13 +17,20 @@ import (
 type BootUsecase interface {
 	BootInfo(ctx context.Context, mac string) (*biz.BootDecision, error)
 	ReportInstall(ctx context.Context, sessionID, status, logTail string) error
+	// MarkInstallStarted starts a Flatcar session's install clock at its
+	// first Ignition fetch (research R14); later calls leave it unchanged.
+	MarkInstallStarted(ctx context.Context, sessionID string) error
+	// ReportVerify finishes a verifying Flatcar session (research R12).
+	ReportVerify(ctx context.Context, sessionID string, checks []biz.VerifyCheck, probe biz.ProbeResult) error
 }
 
-// ArtifactSource opens kernel/initrd/iso content for streaming.
+// ArtifactSource opens boot file content for streaming.
 type ArtifactSource interface {
-	GetByReleaseKind(ctx context.Context, release biz.UbuntuRelease, kind biz.ArtifactKind) (*biz.Artifact, error)
+	GetByKey(ctx context.Context, key biz.ArtifactKey, kind biz.ArtifactKind) (*biz.Artifact, error)
 	GetByFilename(ctx context.Context, filename string) (*biz.Artifact, error)
 	Open(ctx context.Context, a *biz.Artifact) (io.ReadCloser, error)
+	ListFlatcarVersions(ctx context.Context, channel string) ([]string, error)
+	FlatcarVersionComplete(ctx context.Context, version string) (bool, error)
 }
 
 // CredentialMinter creates a one-time password hash per session (FR-018).
@@ -36,7 +43,7 @@ type Server struct {
 	externalURL string
 	boot        BootUsecase
 	artifacts   ArtifactSource
-	tokens      *TokenStore
+	tokens      Tokens
 	creds       CredentialMinter
 	events      *biz.EventRecorder
 	log         *slog.Logger
@@ -61,13 +68,35 @@ type BootOptions struct {
 	// each release's tree lives at <NFSExportRoot>/<release>. Empty falls back
 	// to "" so the path is just /<release> (legacy single-root export).
 	NFSExportRoot string
+
+	// Flatcar (002-flatcar). NFSRoot/ServeISO never apply to Flatcar.
+	// Debug adds flatcar.autologin to the live kernel command line.
+	Debug bool
+	// VerifyURL is the base the installed host posts its verification to;
+	// empty means the external boot URL.
+	VerifyURL string
+	// FlatcarInstallTimeout is the install token's lifetime from the first
+	// Ignition fetch; VerifyTimeout bounds first-boot verification.
+	FlatcarInstallTimeout time.Duration
+	VerifyTimeout         time.Duration
+	// Prober checks SSH reachability of a verifying host (nil: TCP dial).
+	Prober Prober
 }
 
 func NewServer(
 	externalURL string, boot BootUsecase, artifacts ArtifactSource,
-	tokens *TokenStore, creds CredentialMinter, events *biz.EventRecorder, log *slog.Logger,
+	tokens Tokens, creds CredentialMinter, events *biz.EventRecorder, log *slog.Logger,
 	opts BootOptions,
 ) *Server {
+	if opts.FlatcarInstallTimeout <= 0 {
+		opts.FlatcarInstallTimeout = 90 * time.Minute
+	}
+	if opts.VerifyTimeout <= 0 {
+		opts.VerifyTimeout = 30 * time.Minute
+	}
+	if opts.Prober == nil {
+		opts.Prober = tcpProber{timeout: 5 * time.Second}
+	}
 	return &Server{
 		externalURL: strings.TrimRight(externalURL, "/"),
 		boot:        boot, artifacts: artifacts, tokens: tokens,
@@ -85,6 +114,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /boot/seed/{token}/meta-data", s.handleMetaData)
 	mux.HandleFunc("GET /boot/seed/{token}/vendor-data", s.handleVendorData)
 	mux.HandleFunc("POST /boot/report/{token}", s.handleReport)
+	// Flatcar (contracts §3.3–3.6). GET routes also match HEAD.
+	mux.HandleFunc("GET /boot/ignition/{token}", s.handleIgnition)
+	mux.HandleFunc("GET /boot/flatcar/{version}/{file}", s.handleFlatcarMirror)
+	mux.HandleFunc("POST /boot/verify/{token}", s.handleVerify)
 	return mux
 }
 
@@ -116,6 +149,10 @@ func (s *Server) handleIPXE(w http.ResponseWriter, r *http.Request) {
 		// No active session: tell iPXE to fall through to local boot.
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = io.WriteString(w, "#!ipxe\nexit\n")
+		return
+	}
+	if dec.Profile.OSFamily == biz.OSFlatcar {
+		s.handleFlatcarIPXE(w, r, dec, mac)
 		return
 	}
 
@@ -218,7 +255,12 @@ func (s *Server) handleISO(w http.ResponseWriter, r *http.Request) {
 
 // handleFile streams a kernel or initrd with a Content-Length (iPXE speed).
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
-	release := biz.UbuntuRelease(r.PathValue("release"))
+	release := r.PathValue("release")
+	key, err := biz.ParseBootKey(release)
+	if err != nil {
+		http.Error(w, "unknown boot file key", http.StatusNotFound)
+		return
+	}
 	kindParam := r.PathValue("kind")
 	var kind biz.ArtifactKind
 	switch kindParam {
@@ -231,10 +273,10 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	art, err := s.artifacts.GetByReleaseKind(r.Context(), release, kind)
+	art, err := s.artifacts.GetByKey(r.Context(), key, kind)
 	if err != nil {
 		s.record(r.Context(), biz.PhaseFileServed, biz.OutcomeError, "", "",
-			map[string]any{"release": string(release), "kind": kindParam, "error": "not found"})
+			map[string]any{"release": release, "kind": kindParam, "error": "not found"})
 		http.Error(w, "artifact not found", http.StatusNotFound)
 		return
 	}
@@ -256,10 +298,14 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUserData(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	payload, err := s.tokens.Resolve(r.Context(), token)
-	if err != nil {
+	if err != nil || !payload.IsInstall() {
 		s.record(r.Context(), biz.PhaseSeedServed, biz.OutcomeDenied, "", "",
 			map[string]any{"reason": "invalid or expired token"})
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if payload.OSFamily == string(biz.OSFlatcar) {
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	dec, err := s.bootInfoBySession(r.Context(), payload)
@@ -284,8 +330,12 @@ func (s *Server) handleUserData(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMetaData(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	payload, err := s.tokens.Resolve(r.Context(), token)
-	if err != nil {
+	if err != nil || !payload.IsInstall() {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if payload.OSFamily == string(biz.OSFlatcar) {
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	dec, err := s.bootInfoBySession(r.Context(), payload)
@@ -311,19 +361,29 @@ func (s *Server) handleVendorData(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+const (
+	maxReportBody = 256 << 10
+	maxLogTail    = 64 << 10
+)
+
 // handleReport finalizes a session from the installer callback (idempotent).
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	payload, err := s.tokens.Resolve(r.Context(), token)
-	if err != nil {
+	if err != nil || !payload.IsInstall() {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	// Bound the form (log_tail is stored as session evidence).
+	r.Body = http.MaxBytesReader(w, r.Body, maxReportBody)
 	status := r.FormValue("status")
 	if status == "" {
 		status = "ok"
 	}
 	logTail := r.FormValue("log_tail")
+	if len(logTail) > maxLogTail {
+		logTail = logTail[len(logTail)-maxLogTail:] // keep the end: the failure
+	}
 	if err := s.boot.ReportInstall(r.Context(), payload.SessionID, status, logTail); err != nil {
 		http.Error(w, "report failed", http.StatusInternalServerError)
 		return

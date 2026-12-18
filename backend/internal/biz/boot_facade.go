@@ -25,3 +25,11 @@ func (f *BootFacade) BootInfoBySession(ctx context.Context, sessionID string) (*
 func (f *BootFacade) ReportInstall(ctx context.Context, sessionID, status, logTail string) error {
 	return f.sessions.ReportInstall(ctx, sessionID, status, logTail)
 }
+
+func (f *BootFacade) MarkInstallStarted(ctx context.Context, sessionID string) error {
+	return f.sessions.MarkInstallStarted(ctx, sessionID)
+}
+
+func (f *BootFacade) ReportVerify(ctx context.Context, sessionID string, checks []VerifyCheck, probe ProbeResult) error {
+	return f.sessions.ReportVerify(ctx, sessionID, checks, probe)
+}

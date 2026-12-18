@@ -274,7 +274,7 @@ func (u *MachineUsecase) Provision(ctx context.Context, machineID string) (*Mach
 	if err != nil {
 		return nil, fmt.Errorf("load profile: %w", err)
 	}
-	if _, err := u.sessions.GetActiveByMachine(ctx, m.ID); err == nil {
+	if _, err := u.sessions.GetOpenByMachine(ctx, m.ID); err == nil {
 		return nil, ErrSessionConflict
 	} else if !errors.Is(err, ErrEntityNotFound) {
 		return nil, fmt.Errorf("check active session: %w", err)
@@ -303,7 +303,7 @@ func (u *MachineUsecase) Cancel(ctx context.Context, machineID string) (*Machine
 	if err != nil {
 		return nil, err
 	}
-	sess, err := u.sessions.GetActiveByMachine(ctx, m.ID)
+	sess, err := u.sessions.GetOpenByMachine(ctx, m.ID)
 	if err != nil {
 		if errors.Is(err, ErrEntityNotFound) {
 			return nil, ErrNoActiveSession
@@ -336,7 +336,7 @@ func (u *MachineUsecase) Get(ctx context.Context, id string) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sess, err := u.sessions.GetActiveByMachine(ctx, m.ID); err == nil {
+	if sess, err := u.sessions.GetOpenByMachine(ctx, m.ID); err == nil {
 		m.ActiveSessionID = sess.ID
 	}
 	return m, nil
@@ -348,7 +348,7 @@ func (u *MachineUsecase) List(ctx context.Context, f MachineFilter) ([]*Machine,
 
 // Delete removes a machine unless an install is in flight.
 func (u *MachineUsecase) Delete(ctx context.Context, id string) error {
-	if _, err := u.sessions.GetActiveByMachine(ctx, id); err == nil {
+	if _, err := u.sessions.GetOpenByMachine(ctx, id); err == nil {
 		return ErrSessionConflict
 	} else if !errors.Is(err, ErrEntityNotFound) {
 		return err

@@ -34,7 +34,7 @@ func TestMigrationsApplyAndSchemaIsUsable(t *testing.T) {
 
 	// Constraint smoke checks: profile requires >=1 ssh key.
 	_, err = env.Data.Pool.Exec(ctx,
-		`INSERT INTO profiles (name, ubuntu_release, ssh_authorized_keys)
+		`INSERT INTO profiles (name, release, ssh_authorized_keys)
 		 VALUES ('bad', 'noble', '{}')`)
 	if err == nil {
 		t.Error("expected CHECK violation for empty ssh_authorized_keys")

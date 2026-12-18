@@ -71,7 +71,7 @@ func TestArtifactStoreLifecycleDirect(t *testing.T) {
 	if got, err := store.GetByID(ctx, saved.ID); err != nil || got.Filename != "k1" {
 		t.Errorf("get by id: %v %+v", err, got)
 	}
-	ref, err := store.ReferencedByRelease(ctx, biz.ReleaseNoble, biz.ArtifactKernel)
+	ref, err := store.ReferencedBy(ctx, biz.ArtifactKey{OSFamily: biz.OSUbuntu, Release: "noble"}, biz.ArtifactKernel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestArtifactStoreLifecycleDirect(t *testing.T) {
 		t.Error("no profile targets noble yet, should not be referenced")
 	}
 	seedProfile(t, env) // creates a noble profile
-	ref, _ = store.ReferencedByRelease(ctx, biz.ReleaseNoble, biz.ArtifactKernel)
+	ref, _ = store.ReferencedBy(ctx, biz.ArtifactKey{OSFamily: biz.OSUbuntu, Release: "noble"}, biz.ArtifactKernel)
 	if !ref {
 		t.Error("noble kernel should now be referenced by the profile")
 	}

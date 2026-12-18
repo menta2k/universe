@@ -21,12 +21,17 @@ var _ = binding.EncodeURL
 const _ = http.SupportPackageIsVersion1
 
 const OperationArtifactServiceDeleteArtifact = "/netboot.v1.ArtifactService/DeleteArtifact"
+const OperationArtifactServiceFetchFlatcar = "/netboot.v1.ArtifactService/FetchFlatcar"
 const OperationArtifactServiceGetArtifact = "/netboot.v1.ArtifactService/GetArtifact"
 const OperationArtifactServiceListArtifacts = "/netboot.v1.ArtifactService/ListArtifacts"
 const OperationArtifactServiceListTransfers = "/netboot.v1.ArtifactService/ListTransfers"
 
 type ArtifactServiceHTTPServer interface {
 	DeleteArtifact(context.Context, *GetArtifactRequest) (*emptypb.Empty, error)
+	// FetchFlatcar FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
+	// its boot files in the background (002-flatcar US3). Progress is reported
+	// as media_verify events on the SSE stream.
+	FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error)
 	GetArtifact(context.Context, *GetArtifactRequest) (*BootArtifact, error)
 	ListArtifacts(context.Context, *PageRequest) (*ListArtifactsReply, error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
@@ -39,6 +44,7 @@ func RegisterArtifactServiceHTTPServer(s *http.Server, srv ArtifactServiceHTTPSe
 	r.GET("/api/v1/artifacts/transfers", _ArtifactService_ListTransfers0_HTTP_Handler(srv))
 	r.GET("/api/v1/artifacts/{id}", _ArtifactService_GetArtifact0_HTTP_Handler(srv))
 	r.DELETE("/api/v1/artifacts/{id}", _ArtifactService_DeleteArtifact0_HTTP_Handler(srv))
+	r.POST("/api/v1/artifacts/flatcar:fetch", _ArtifactService_FetchFlatcar0_HTTP_Handler(srv))
 }
 
 func _ArtifactService_ListArtifacts0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
@@ -123,8 +129,34 @@ func _ArtifactService_DeleteArtifact0_HTTP_Handler(srv ArtifactServiceHTTPServer
 	}
 }
 
+func _ArtifactService_FetchFlatcar0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in FetchFlatcarRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceFetchFlatcar)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.FetchFlatcar(ctx, req.(*FetchFlatcarRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*FetchFlatcarReply)
+		return ctx.Result(200, reply)
+	}
+}
+
 type ArtifactServiceHTTPClient interface {
 	DeleteArtifact(ctx context.Context, req *GetArtifactRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
+	// FetchFlatcar FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
+	// its boot files in the background (002-flatcar US3). Progress is reported
+	// as media_verify events on the SSE stream.
+	FetchFlatcar(ctx context.Context, req *FetchFlatcarRequest, opts ...http.CallOption) (rsp *FetchFlatcarReply, err error)
 	GetArtifact(ctx context.Context, req *GetArtifactRequest, opts ...http.CallOption) (rsp *BootArtifact, err error)
 	ListArtifacts(ctx context.Context, req *PageRequest, opts ...http.CallOption) (rsp *ListArtifactsReply, err error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
@@ -146,6 +178,22 @@ func (c *ArtifactServiceHTTPClientImpl) DeleteArtifact(ctx context.Context, in *
 	opts = append(opts, http.Operation(OperationArtifactServiceDeleteArtifact))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FetchFlatcar FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
+// its boot files in the background (002-flatcar US3). Progress is reported
+// as media_verify events on the SSE stream.
+func (c *ArtifactServiceHTTPClientImpl) FetchFlatcar(ctx context.Context, in *FetchFlatcarRequest, opts ...http.CallOption) (*FetchFlatcarReply, error) {
+	var out FetchFlatcarReply
+	pattern := "/api/v1/artifacts/flatcar:fetch"
+	path := binding.EncodeURL(pattern, in, false)
+	opts = append(opts, http.Operation(OperationArtifactServiceFetchFlatcar))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,20 @@
+{{define "diskid"}}
+# disk_identity DEV prints the stable identity of a disk (research R13): its
+# WWN, else its serial, else its bus path, as udev reports them; nothing when
+# none is known. install.sh and verify.sh share this exact function so both
+# sides compute the identity the same way. Kernel names (sda) are never used.
+disk_identity() {
+	_props=$(udevadm info --query=property --name="$1" 2>/dev/null) || return 0
+	_prop() { printf '%s\n' "$_props" | sed -n "s/^$1=//p" | head -n 1; }
+	_id=$(_prop ID_WWN_WITH_EXTENSION)
+	[ -n "$_id" ] || _id=$(_prop ID_WWN)
+	if [ -n "$_id" ]; then
+		_id="wwn:$_id"
+	elif _s=$(_prop ID_SERIAL) && [ -n "$_s" ]; then
+		_id="serial:$_s"
+	elif _p=$(_prop ID_PATH) && [ -n "$_p" ]; then
+		_id="path:$_p"
+	fi
+	printf '%s' "$_id" | tr -c 'A-Za-z0-9._:-' '_'
+}
+{{- end}}

@@ -1,17 +1,21 @@
 <script setup lang="ts">
 /**
- * Profile preview drawer: renders the profile's autoinstall user-data and
- * kernel cmdline (credentials redacted server-side) in a readonly monospace
- * block. Loads via the profiles store when opened.
+ * Profile preview drawer: renders the profile's install config and kernel
+ * cmdline (credentials redacted server-side) in a readonly monospace block.
+ * Ubuntu profiles show autoinstall YAML; Flatcar profiles show the Ignition
+ * JSON, pretty-printed, with a copy button. Server warnings (no DNS, missing
+ * boot files, ...) appear as alerts above. Loads via the profiles store.
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
+import type { OSFamily } from '../api/types'
 import { useProfilesStore } from '../stores/profiles'
 
 const props = defineProps<{
   modelValue: boolean
   profileId: string | null
   profileName?: string
+  osFamily?: OSFamily
 }>()
 
 const emit = defineEmits<{
@@ -24,16 +28,44 @@ const loading = ref(false)
 const errorText = ref<string | null>(null)
 const userData = ref('')
 const cmdline = ref('')
+const warnings = ref<readonly string[]>([])
+const copied = ref(false)
+
+const isFlatcar = computed(() => props.osFamily === 'flatcar')
+const userDataLabel = computed(() =>
+  isFlatcar.value ? 'Ignition config (JSON)' : 'Rendered user-data (YAML)',
+)
+
+/** Re-indent JSON so it reads well even if the server sent it compact. */
+function prettyJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch {
+    return text
+  }
+}
+
+async function copyUserData(): Promise<void> {
+  try {
+    await navigator.clipboard?.writeText(userData.value)
+    copied.value = true
+  } catch {
+    copied.value = false
+  }
+}
 
 async function load(id: string): Promise<void> {
   loading.value = true
   errorText.value = null
   userData.value = ''
   cmdline.value = ''
+  warnings.value = []
+  copied.value = false
   try {
     const preview = await store.previewProfile(id)
-    userData.value = preview.user_data
+    userData.value = isFlatcar.value ? prettyJson(preview.user_data) : preview.user_data
     cmdline.value = preview.cmdline
+    warnings.value = preview.warnings
   } catch (e: unknown) {
     errorText.value = e instanceof Error ? e.message : 'Failed to render preview'
   } finally {
@@ -70,10 +102,35 @@ watch(
       </v-alert>
 
       <template v-else>
+        <v-alert
+          v-for="(warning, index) in warnings"
+          :key="`warning-${index}`"
+          class="mb-2"
+          data-testid="preview-warning"
+          density="compact"
+          type="warning"
+          variant="tonal"
+        >
+          {{ warning }}
+        </v-alert>
+
         <div class="text-subtitle-2 mb-1">Kernel cmdline</div>
         <pre class="preview-block mb-4" data-testid="preview-cmdline">{{ cmdline || '—' }}</pre>
 
-        <div class="text-subtitle-2 mb-1">Rendered user-data</div>
+        <div class="d-flex align-center mb-1">
+          <span class="text-subtitle-2">{{ userDataLabel }}</span>
+          <v-spacer />
+          <v-btn
+            v-if="isFlatcar && userData"
+            data-testid="preview-copy"
+            :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'"
+            size="small"
+            variant="text"
+            @click="copyUserData"
+          >
+            {{ copied ? 'Copied' : 'Copy JSON' }}
+          </v-btn>
+        </div>
         <pre class="preview-block" data-testid="preview-user-data">{{ userData || '—' }}</pre>
       </template>
     </div>

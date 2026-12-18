@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,6 +26,8 @@ type ArtifactStore struct {
 	data *Data
 	root string
 	max  int64
+	// locks serializes writers of one filename (upload vs Flatcar fetch).
+	locks sync.Map // filename -> *sync.Mutex
 }
 
 func NewArtifactStore(d *Data, root string, maxBytes int64) (*ArtifactStore, error) {
@@ -33,18 +37,21 @@ func NewArtifactStore(d *Data, root string, maxBytes int64) (*ArtifactStore, err
 	return &ArtifactStore{data: d, root: root, max: maxBytes}, nil
 }
 
-const artifactCols = `id, kind, coalesce(ubuntu_release::text,''), filename, path,
-	size_bytes, sha256, coalesce(uploaded_by::text,''), created_at, updated_at`
+const artifactCols = `id, kind, coalesce(os_family::text,''), coalesce(release,''), version,
+	filename, path, size_bytes, sha256, coalesce(uploaded_by::text,''), created_at, updated_at`
 
 func scanArtifact(row pgx.Row) (*biz.Artifact, error) {
 	var a biz.Artifact
-	err := row.Scan(&a.ID, &a.Kind, &a.UbuntuRelease, &a.Filename, &a.Path,
+	err := row.Scan(&a.ID, &a.Kind, &a.OSFamily, &a.Release, &a.Version, &a.Filename, &a.Path,
 		&a.SizeBytes, &a.SHA256, &a.UploadedBy, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan artifact: %w", err)
+	}
+	if a.OSFamily == biz.OSUbuntu {
+		a.UbuntuRelease = biz.UbuntuRelease(a.Release)
 	}
 	return &a, nil
 }
@@ -56,54 +63,146 @@ func (s *ArtifactStore) Save(ctx context.Context, meta *biz.Artifact, content io
 			"filename": "letters, digits, dot, dash and underscore only"}}
 	}
 	path := filepath.Join(s.root, meta.Filename)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640) // #nosec G304 -- name validated above
+	mu, _ := s.locks.LoadOrStore(meta.Filename, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
+	// Write beside the target and rename into place once recorded: a file
+	// being served is never truncated, and a failed save keeps the old one.
+	tmp, n, sum, err := s.writeTemp(content)
+	if tmp != "" {
+		defer func() { _ = os.Remove(tmp) }() // no-op after the rename
+	}
 	if err != nil {
-		return nil, fmt.Errorf("create artifact file: %w", err)
-	}
-	hasher := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(content, s.max+1))
-	closeErr := f.Close()
-	if err != nil {
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("write artifact: %w", err)
-	}
-	if closeErr != nil {
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("close artifact: %w", closeErr)
-	}
-	if n > s.max {
-		_ = os.Remove(path)
-		return nil, &biz.ValidationError{Fields: map[string]string{
-			"file": fmt.Sprintf("exceeds maximum size of %d bytes", s.max)}}
-	}
-	if n == 0 {
-		_ = os.Remove(path)
-		return nil, &biz.ValidationError{Fields: map[string]string{"file": "empty upload"}}
+		return nil, err
 	}
 
 	saved, err := scanArtifact(s.data.Pool.QueryRow(ctx,
-		`INSERT INTO boot_artifacts (kind, ubuntu_release, filename, path, size_bytes, sha256, uploaded_by)
-		 VALUES ($1::artifact_kind, NULLIF($2,'')::ubuntu_release, $3, $4, $5, $6, NULLIF($7,'')::uuid)
+		`INSERT INTO boot_artifacts (kind, os_family, release, version, filename, path, size_bytes, sha256, uploaded_by)
+		 VALUES ($1::artifact_kind, NULLIF($2,'')::os_family, NULLIF($3,''), $4, $5, $6, $7, $8, NULLIF($9,'')::uuid)
 		 ON CONFLICT (filename) DO UPDATE
-		   SET kind = EXCLUDED.kind, ubuntu_release = EXCLUDED.ubuntu_release,
+		   SET kind = EXCLUDED.kind, os_family = EXCLUDED.os_family,
+		       release = EXCLUDED.release, version = EXCLUDED.version,
 		       path = EXCLUDED.path, size_bytes = EXCLUDED.size_bytes,
 		       sha256 = EXCLUDED.sha256, uploaded_by = EXCLUDED.uploaded_by,
 		       updated_at = now()
 		 RETURNING `+artifactCols,
-		string(meta.Kind), string(meta.UbuntuRelease), meta.Filename, path,
-		n, hex.EncodeToString(hasher.Sum(nil)), meta.UploadedBy))
+		string(meta.Kind), string(family(meta)), releaseOf(meta), meta.Version, meta.Filename, path,
+		n, sum, meta.UploadedBy))
 	if err != nil {
-		_ = os.Remove(path)
 		return nil, fmt.Errorf("record artifact: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return nil, fmt.Errorf("install artifact: %w", err)
 	}
 	return saved, nil
 }
 
+// writeTemp streams content (size-capped) into a temp file in the root and
+// returns its path, size and SHA-256. The caller removes the path.
+func (s *ArtifactStore) writeTemp(content io.Reader) (string, int64, string, error) {
+	f, err := os.CreateTemp(s.root, ".upload-*")
+	if err != nil {
+		return "", 0, "", fmt.Errorf("create artifact file: %w", err)
+	}
+	tmp := f.Name()
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(content, s.max+1))
+	closeErr := f.Close()
+	switch {
+	case err != nil:
+		return tmp, 0, "", fmt.Errorf("write artifact: %w", err)
+	case closeErr != nil:
+		return tmp, 0, "", fmt.Errorf("close artifact: %w", closeErr)
+	case n > s.max:
+		return tmp, 0, "", &biz.ValidationError{Fields: map[string]string{
+			"file": fmt.Sprintf("exceeds maximum size of %d bytes", s.max)}}
+	case n == 0:
+		return tmp, 0, "", &biz.ValidationError{Fields: map[string]string{"file": "empty upload"}}
+	}
+	if err := os.Chmod(tmp, 0o640); err != nil {
+		return tmp, 0, "", fmt.Errorf("chmod artifact: %w", err)
+	}
+	return tmp, n, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// family infers the OS family of an artifact being saved: explicit, or
+// Ubuntu when it carries an Ubuntu release (legacy callers).
+func family(a *biz.Artifact) biz.OSFamily {
+	if a.OSFamily != "" {
+		return a.OSFamily
+	}
+	if a.UbuntuRelease != "" {
+		return biz.OSUbuntu
+	}
+	return ""
+}
+
+func releaseOf(a *biz.Artifact) string {
+	if a.Release != "" {
+		return a.Release
+	}
+	return string(a.UbuntuRelease)
+}
+
 func (s *ArtifactStore) GetByReleaseKind(ctx context.Context, release biz.UbuntuRelease, kind biz.ArtifactKind) (*biz.Artifact, error) {
+	return s.GetByKey(ctx, biz.ArtifactKey{OSFamily: biz.OSUbuntu, Release: string(release)}, kind)
+}
+
+// GetByKey finds the newest artifact of kind for an Ubuntu release, or for a
+// Flatcar version regardless of the channel it was fetched under.
+func (s *ArtifactStore) GetByKey(ctx context.Context, key biz.ArtifactKey, kind biz.ArtifactKind) (*biz.Artifact, error) {
+	if key.OSFamily == biz.OSFlatcar {
+		return scanArtifact(s.data.Pool.QueryRow(ctx,
+			`SELECT `+artifactCols+` FROM boot_artifacts
+			 WHERE os_family = 'flatcar' AND version = $1 AND kind = $2::artifact_kind
+			 ORDER BY updated_at DESC LIMIT 1`, key.Version, string(kind)))
+	}
 	return scanArtifact(s.data.Pool.QueryRow(ctx,
 		`SELECT `+artifactCols+` FROM boot_artifacts
-		 WHERE ubuntu_release = $1::ubuntu_release AND kind = $2::artifact_kind
-		 ORDER BY updated_at DESC LIMIT 1`, string(release), string(kind)))
+		 WHERE os_family = 'ubuntu' AND release = $1 AND kind = $2::artifact_kind
+		 ORDER BY updated_at DESC LIMIT 1`, key.Release, string(kind)))
+}
+
+// completeFlatcar is the HAVING clause for a full Flatcar set (kernel,
+// initrd, install image, image signature).
+const completeFlatcar = `HAVING count(DISTINCT kind) FILTER (
+	WHERE kind IN ('kernel','initrd','flatcar_image','signature')) = 4`
+
+// ListFlatcarVersions returns complete versions fetched for channel, newest first.
+func (s *ArtifactStore) ListFlatcarVersions(ctx context.Context, channel string) ([]string, error) {
+	rows, err := s.data.Pool.Query(ctx,
+		`SELECT version FROM boot_artifacts WHERE os_family = 'flatcar' AND release = $1
+		 GROUP BY version `+completeFlatcar, channel)
+	if err != nil {
+		return nil, fmt.Errorf("list flatcar versions: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("scan flatcar version: %w", err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return biz.CompareFlatcarVersions(out[i], out[j]) > 0 })
+	return out, nil
+}
+
+// FlatcarVersionComplete reports whether version has a full set stored.
+func (s *ArtifactStore) FlatcarVersionComplete(ctx context.Context, version string) (bool, error) {
+	var ok bool
+	err := s.data.Pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM boot_artifacts WHERE os_family = 'flatcar' AND version = $1
+		 GROUP BY version `+completeFlatcar+`)`, version).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check flatcar version: %w", err)
+	}
+	return ok, nil
 }
 
 func (s *ArtifactStore) GetByFilename(ctx context.Context, filename string) (*biz.Artifact, error) {
@@ -136,18 +235,48 @@ func (s *ArtifactStore) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// ReferencedByRelease reports whether any profile targets the given release.
-// A kernel/initrd for that release is required to boot those profiles, so its
-// deletion must be blocked while at least one profile references the release.
-func (s *ArtifactStore) ReferencedByRelease(ctx context.Context, release biz.UbuntuRelease, _ biz.ArtifactKind) (bool, error) {
+// ReferencedBy reports whether a profile needs the artifact's set, which
+// blocks deleting it (FR-019). Ubuntu: any profile on the release. Flatcar:
+// a profile pinning the version, or an unpinned profile whose channel's
+// newest complete version is this one.
+func (s *ArtifactStore) ReferencedBy(ctx context.Context, key biz.ArtifactKey, _ biz.ArtifactKind) (bool, error) {
 	var exists bool
-	err := s.data.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM profiles WHERE ubuntu_release = $1::ubuntu_release)`,
-		string(release)).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("check profile references: %w", err)
+	var err error
+	if key.OSFamily != biz.OSFlatcar {
+		err = s.data.Pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM profiles WHERE os_family = 'ubuntu' AND release = $1)`,
+			key.Release).Scan(&exists)
+		if err != nil {
+			return false, fmt.Errorf("check profile references: %w", err)
+		}
+		return exists, nil
 	}
-	return exists, nil
+	if err = s.data.Pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM profiles WHERE os_family = 'flatcar' AND flatcar_version = $1)`,
+		key.Version).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check profile pins: %w", err)
+	}
+	if exists || key.Release == "" {
+		return exists, nil
+	}
+	return s.newestForUnpinnedChannel(ctx, key)
+}
+
+func (s *ArtifactStore) newestForUnpinnedChannel(ctx context.Context, key biz.ArtifactKey) (bool, error) {
+	var used bool
+	if err := s.data.Pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM profiles WHERE os_family = 'flatcar'
+		 AND flatcar_version = '' AND release = $1)`, key.Release).Scan(&used); err != nil {
+		return false, fmt.Errorf("check channel references: %w", err)
+	}
+	if !used {
+		return false, nil
+	}
+	versions, err := s.ListFlatcarVersions(ctx, key.Release)
+	if err != nil {
+		return false, err
+	}
+	return len(versions) > 0 && versions[0] == key.Version, nil
 }
 
 func (s *ArtifactStore) Open(_ context.Context, a *biz.Artifact) (io.ReadCloser, error) {

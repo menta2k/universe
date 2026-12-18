@@ -1,0 +1,17 @@
+.git/
+**/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+backend/bin/
+backend/coverage.out
+backend/.coverdata/
+backend/tests/e2e/.work/
+data/
+deploy/volumes/
+deploy/nfpm/out/
+deploy/nfpm/pkg-staging/
+*.log*
+.env*
+coverage/

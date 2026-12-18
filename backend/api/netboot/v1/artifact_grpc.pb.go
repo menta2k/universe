@@ -24,6 +24,7 @@ const (
 	ArtifactService_ListTransfers_FullMethodName  = "/netboot.v1.ArtifactService/ListTransfers"
 	ArtifactService_GetArtifact_FullMethodName    = "/netboot.v1.ArtifactService/GetArtifact"
 	ArtifactService_DeleteArtifact_FullMethodName = "/netboot.v1.ArtifactService/DeleteArtifact"
+	ArtifactService_FetchFlatcar_FullMethodName   = "/netboot.v1.ArtifactService/FetchFlatcar"
 )
 
 // ArtifactServiceClient is the client API for ArtifactService service.
@@ -39,6 +40,10 @@ type ArtifactServiceClient interface {
 	ListTransfers(ctx context.Context, in *ListTransfersRequest, opts ...grpc.CallOption) (*ListTransfersReply, error)
 	GetArtifact(ctx context.Context, in *GetArtifactRequest, opts ...grpc.CallOption) (*BootArtifact, error)
 	DeleteArtifact(ctx context.Context, in *GetArtifactRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
+	// its boot files in the background (002-flatcar US3). Progress is reported
+	// as media_verify events on the SSE stream.
+	FetchFlatcar(ctx context.Context, in *FetchFlatcarRequest, opts ...grpc.CallOption) (*FetchFlatcarReply, error)
 }
 
 type artifactServiceClient struct {
@@ -89,6 +94,16 @@ func (c *artifactServiceClient) DeleteArtifact(ctx context.Context, in *GetArtif
 	return out, nil
 }
 
+func (c *artifactServiceClient) FetchFlatcar(ctx context.Context, in *FetchFlatcarRequest, opts ...grpc.CallOption) (*FetchFlatcarReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FetchFlatcarReply)
+	err := c.cc.Invoke(ctx, ArtifactService_FetchFlatcar_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ArtifactServiceServer is the server API for ArtifactService service.
 // All implementations must embed UnimplementedArtifactServiceServer
 // for forward compatibility.
@@ -102,6 +117,10 @@ type ArtifactServiceServer interface {
 	ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersReply, error)
 	GetArtifact(context.Context, *GetArtifactRequest) (*BootArtifact, error)
 	DeleteArtifact(context.Context, *GetArtifactRequest) (*emptypb.Empty, error)
+	// FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
+	// its boot files in the background (002-flatcar US3). Progress is reported
+	// as media_verify events on the SSE stream.
+	FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error)
 	mustEmbedUnimplementedArtifactServiceServer()
 }
 
@@ -123,6 +142,9 @@ func (UnimplementedArtifactServiceServer) GetArtifact(context.Context, *GetArtif
 }
 func (UnimplementedArtifactServiceServer) DeleteArtifact(context.Context, *GetArtifactRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteArtifact not implemented")
+}
+func (UnimplementedArtifactServiceServer) FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FetchFlatcar not implemented")
 }
 func (UnimplementedArtifactServiceServer) mustEmbedUnimplementedArtifactServiceServer() {}
 func (UnimplementedArtifactServiceServer) testEmbeddedByValue()                         {}
@@ -217,6 +239,24 @@ func _ArtifactService_DeleteArtifact_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ArtifactService_FetchFlatcar_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FetchFlatcarRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).FetchFlatcar(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_FetchFlatcar_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).FetchFlatcar(ctx, req.(*FetchFlatcarRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ArtifactService_ServiceDesc is the grpc.ServiceDesc for ArtifactService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -239,6 +279,10 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteArtifact",
 			Handler:    _ArtifactService_DeleteArtifact_Handler,
+		},
+		{
+			MethodName: "FetchFlatcar",
+			Handler:    _ArtifactService_FetchFlatcar_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
