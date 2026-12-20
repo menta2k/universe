@@ -90,3 +90,77 @@ Accepted or documented instead of changed:
   - netbootd now publishes the missing `.gz`/`.json` at startup (`bootfiles.PublishMissing` over `ArtifactStore.ListByKind`).
   - `published` in the package values now reflects the files on disk.
   - Covered by unit tests and an integration test (`TestPublishMissingBacklog`).
+
+## Hardware validation on Proxmox (2026-12-20)
+
+Ran on a Proxmox VE 9.1 KVM host (node `pv`), since the dev box has no `/dev/kvm`.
+Built netbootd from this branch (`make build-release`, Flatcar **4757.2.6**,
+Docker Compose **5.8.1**) and deployed it with `deploy/proxmox/install-guest.sh`
+into an Ubuntu 24.04 server VM (netbootd + Nebraska + Postgres/Timescale + NFS +
+nginx). An isolated bridge `vmbr1` carried the provisioning network
+(`10.0.14.0/24`); the server VM NATs it to the internet. A second VM
+(SeaBIOS, 2 disks: scsi0 OS, scsi1 data) was the Flatcar target.
+
+### Mirror / Nebraska (quickstart §1 — US2, US3)
+
+- Startup auto-fetch stored and pinned the Flatcar image, the **flatcar_update**
+  payload, and the **compose_sysext 5.8.1**; `package_dir` held
+  `flatcar-amd64-4757.2.6.gz` + `.json`. Nebraska serves them; its UI/API return
+  401 unauthenticated (constitution IV).
+
+### US1 — data disk that survives reinstall (quickstart §2) — **PASS, end to end**
+
+All runs reached `completed` (after the fixes below). Observed on the host:
+
+- §2.1–2.2 install, 2 disks → verify all green: `data_disk_mounted` (/dev/sdb1),
+  `docker_on_data_disk` (docker+containerd on sdb1), `compose_available 5.8.1`,
+  `update_conf` (internal Nebraska, locksmithd active), `root_disk`, `prod_address`.
+- §2.3 the `web` Compose stack came up from the pinned sysext
+  (`netbootd-compose@web` active, nginx container serving on :8088).
+- §2.4 reinstall **without** wipe: marker, a fingerprint file, the pulled image and
+  the data-fs UUID (`b474eb76…`) were all **intact** — data survived.
+- §2.5 arm `wipe_data_next_install` → provision cleared the machine flag and set
+  `session.data_wipe_requested` **atomically**; after reinstall the data disk was
+  reformatted (new UUID `ab2c472b…`), `/var/lib/apps` empty, image gone. One-shot.
+- §2.6 data disk formatted xfs/label=backup (profile says ext4) → reinstall refused
+  at preflight with `install_report reason=data_disk_foreign found="xfs label=backup"`;
+  both disks were **byte-identical** before and after (sha256 of each LV unchanged).
+
+### US2 — updates (quickstart §3) — core verified
+
+`update.conf` is rendered correctly (`GROUP=stable`,
+`SERVER=http://10.0.14.3:8000/v1/update/`), locksmithd active with the
+`reboot` strategy, and the verify `update_conf` check passes. The full windowed
+**reboot-timing** test (register a newer version in Nebraska, observe no reboot
+before the window and a reboot inside it) was **not run** — it needs an older base
+version installed plus a newer one registered; deferred.
+
+### Bugs found on hardware and fixed (both pre-existing 002 hardening)
+
+1. **Flatcar host firewall never applied.** `hardening()` writes the ruleset to
+   `/var/lib/nftables/rules-save`, but Flatcar's stock `nftables.service` loads
+   `/etc/nftables/rules/main.nft` (and `flush ruleset`s). That file does not exist,
+   so the unit's `ConditionPathExists` fails, the service stays inactive, and no
+   `table inet netbootd` is loaded — the host boots with **no input firewall**, and
+   every Flatcar session fails `firewall_active`. Fix: a `10-netbootd.conf` drop-in on
+   `nftables.service` repoints `ConditionPathExists`/`ExecStart`/`ExecReload` at
+   `rules-save` (idempotent, leaves Docker's tables alone). `backend/internal/netboot/ignition/harden.go`.
+2. **verify races locksmithd.** `netbootd-verify.service` was not ordered after
+   `locksmithd.service`, so `update_conf`'s one-shot `systemctl is-active locksmithd`
+   could run a split second before locksmithd went active (seen: locksmithd active at
+   13:24:41, verify failed at 13:24:42). Fix: add `locksmithd.service docker.service`
+   to the unit's `After=`. `backend/internal/netboot/ignition/render.go`.
+
+After both fixes, re-provisioned sessions reached `completed` deterministically.
+
+### Test impact of the fixes (action needed)
+
+The fixes change the rendered Ignition for every Flatcar target, so in
+`internal/netboot/ignition` the per-feature goldens (`compose_stacks`,
+`datadisk_keep/_wipe`, `update_internal_window`, `install_core_static`,
+`install_user_password_dhcp`) need `-update`, and `TestRenderMatches002Baseline`
+(SC-008 guard) flags the nftables-dropin and verify `After=` deltas. No other
+tests fail. **Decision pending** on how to land these: (a) fold into this branch —
+regenerate goldens, refresh `testdata/baseline_002/`, and widen the SC-008 tolerance
+to list the firewall/verify deltas as intentional; or (b) ship them as a separate
+002-hardening fix with its own baseline bump. Not committed.

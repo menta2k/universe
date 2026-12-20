@@ -280,7 +280,7 @@ WantedBy=multi-user.target
 const verifyUnit = `[Unit]
 Description=netbootd first-boot verification
 Wants=network-online.target
-After=network-online.target sshd.socket nftables.service systemd-networkd.service
+After=network-online.target sshd.socket nftables.service systemd-networkd.service locksmithd.service docker.service
 ConditionPathExists=!/var/lib/netbootd/verified
 ConditionPathExists=/opt/netbootd/verify.sh
 

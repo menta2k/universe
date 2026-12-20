@@ -12,6 +12,22 @@ const (
 	nftRulesPath   = "/var/lib/nftables/rules-save"
 )
 
+// nftDropin repoints Flatcar's stock nftables.service at netbootd's ruleset.
+// The shipped unit runs `nft 'flush ruleset; include "/etc/nftables/rules/main.nft"'`
+// and is gated on that file, which netbootd never writes: the service's
+// condition therefore fails and the host boots with no input firewall. It also
+// flushes the whole ruleset, which would drop Docker's tables. This drop-in
+// clears both directives and loads only /var/lib/nftables/rules-save, whose
+// create-then-flush of `table inet netbootd` leaves other tables untouched.
+const nftDropin = "[Unit]\n" +
+	"ConditionPathExists=\n" +
+	"ConditionPathExists=" + nftRulesPath + "\n" +
+	"[Service]\n" +
+	"ExecStart=\n" +
+	"ExecStart=/usr/sbin/nft -f " + nftRulesPath + "\n" +
+	"ExecReload=\n" +
+	"ExecReload=/usr/sbin/nft -f " + nftRulesPath + "\n"
+
 // sshdConfig replaces Flatcar's sshd_config (a symlink into /usr, which
 // Ignition overwrites with a regular file): public-key only, no root login
 // (constitution IV, research R11).
@@ -48,5 +64,10 @@ func hardening(allow []string) ([]file, []unit, error) {
 	sshd := newFile(sshdConfigPath, 0o600, sshdConfig())
 	sshd.Overwrite = ptr(true)
 	files := []file{sshd, newFile(nftRulesPath, 0o600, rules)}
-	return files, []unit{{Name: "nftables.service", Enabled: ptr(true)}}, nil
+	nft := unit{
+		Name:    "nftables.service",
+		Enabled: ptr(true),
+		Dropins: []dropin{{Name: "10-netbootd.conf", Contents: nftDropin}},
+	}
+	return files, []unit{nft}, nil
 }
