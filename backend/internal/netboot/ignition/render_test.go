@@ -295,6 +295,22 @@ func TestRenderMatches002Baseline(t *testing.T) {
 		}
 		got.Storage.Files = withoutFiles(got.Storage.Files, updateConfPath, verifyScriptPath)
 		base.Storage.Files = withoutFiles(base.Storage.Files, verifyScriptPath)
+		// Two hardening fixes (harden.go, render.go) deliberately change the 002
+		// Flatcar output and are validated on real hardware: nftables.service gains
+		// a drop-in that loads netbootd's rules-save (Flatcar's stock unit loads a
+		// path netbootd never writes, so the host booted with no input firewall),
+		// and netbootd-verify.service orders After= locksmithd/docker (verify raced
+		// locksmithd, flaking update_conf). Normalise both out so the rest of the
+		// target config is still compared byte-for-byte against the frozen baseline.
+		for i := range got.Systemd.Units {
+			u := &got.Systemd.Units[i]
+			if u.Name == "nftables.service" {
+				u.Dropins = nil
+			}
+			if u.Name == "netbootd-verify.service" {
+				u.Contents = strings.Replace(u.Contents, " locksmithd.service docker.service", "", 1)
+			}
+		}
 		g, _ := json.Marshal(got)
 		w, _ := json.Marshal(base)
 		if string(g) != string(w) {
