@@ -1,0 +1,3 @@
+-- PostgreSQL cannot remove a value from an enum type; the added event_phase
+-- values ('script_served', 'script_result') are left in place on down-migrate.
+-- They are harmless when the script repository is disabled.

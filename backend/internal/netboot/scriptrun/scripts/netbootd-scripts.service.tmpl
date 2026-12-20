@@ -1,0 +1,8 @@
+[Unit]
+Description=netbootd script runner (pull assigned scripts, verify, run, report)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{.RunnerPath}}

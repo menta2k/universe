@@ -23,10 +23,10 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 **Purpose**: Scaffolding and config the feature needs before any story.
 
-- [ ] T001 Add the config flag `boot_files.script_repo.enabled` (+ validation) in `backend/internal/conf/conf.go`, defaulting off (Secure by Default).
-- [ ] T002 [P] Create empty package skeletons: `backend/internal/netboot/scriptrun/doc.go` and a `backend/internal/netboot/scriptrun/scripts/` dir for templates.
-- [ ] T003 [P] Add the SQL migration file for the new tables in `backend/internal/data/migrations/` (scripts, script_versions, script_assignments, host_groups) per data-model.md — schema only, applied by `netbootd migrate`.
-- [ ] T004 [P] Add a typed frontend API module stub `frontend/src/api/scripts.ts` and shared TS types in `frontend/src/api/types.ts` for Script/Version/Assignment/Execution.
+- [X] T001 Add the config flag `boot_files.script_repo.enabled` (+ validation) in `backend/internal/conf/conf.go`, defaulting off (Secure by Default).
+- [X] T002 [P] Create empty package skeletons: `backend/internal/netboot/scriptrun/doc.go` and a `backend/internal/netboot/scriptrun/scripts/` dir for templates.
+- [X] T003 [P] Add the SQL migration file for the new tables in `backend/internal/data/migrations/` (scripts, script_versions, script_assignments, host_groups) per data-model.md — schema only, applied by `netbootd migrate`.
+- [X] T004 [P] Add a typed frontend API module stub `frontend/src/api/scripts.ts` and shared TS types in `frontend/src/api/types.ts` for Script/Version/Assignment/Execution.
 
 ---
 
@@ -34,14 +34,14 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 **Purpose**: Domain types, repositories, delivery/runner wiring every story builds on. **No user story can start until this phase is done.**
 
-- [ ] T005 [P] Define domain entities + enums in `backend/internal/biz/script.go`: Script, ScriptVersion (state draft/published/withdrawn), Assignment (version_mode, rerun_rule, target_kind), Execution (outcome enum) with validation (slug name, size bounds, pinned-iff-pinned).
-- [ ] T006 [P] Write `backend/internal/biz/script_test.go` for the entity validation + state-transition rules (draft→published→withdrawn, no exit from withdrawn, succeeded requires exit 0) — RED first.
-- [ ] T007 Implement repository interfaces in `backend/internal/biz/script.go` (ScriptRepo, AssignmentRepo, ExecutionRecorder) — small interfaces, defined where used.
-- [ ] T008 Implement the Postgres repositories in `backend/internal/data/script_repo.go` (CRUD scripts/versions/assignments, unique name, monotonic version) with a `testcontainers` repo test `backend/internal/data/script_repo_test.go`.
-- [ ] T009 Store script bytes content-addressed by SHA-256 in the artifact store: add helpers in `backend/internal/data/script_repo.go` (put/get by hash) reusing `artifacts.root`; test round-trip + hash verification.
-- [ ] T010 Record executions to the event/audit store: implement `ExecutionRecorder` over the existing event store in `backend/internal/data/script_repo.go`, with a current-state projection query (by host, by script, by outcome).
-- [ ] T011 Register host-facing script routes (disabled when the config flag is off) in `backend/internal/netboot/bootsrv/server.go`: `/boot/scripts/{token}`, `/boot/scripts/{token}/{name}/{version}`, `/boot/scripts/{token}/result` (whole-segment wildcards) — handlers stubbed.
-- [ ] T012 Render + stage the host runner: `backend/internal/netboot/scriptrun/render.go` + `backend/internal/netboot/scriptrun/scripts/runner.sh.tmpl` + a systemd `.timer`/oneshot `.service`, wired into the existing first-boot staging used by specs 002–004.
+- [X] T005 [P] Define domain entities + enums in `backend/internal/biz/script.go`: Script, ScriptVersion (state draft/published/withdrawn), Assignment (version_mode, rerun_rule, target_kind), Execution (outcome enum) with validation (slug name, size bounds, pinned-iff-pinned).
+- [X] T006 [P] Write `backend/internal/biz/script_test.go` for the entity validation + state-transition rules (draft→published→withdrawn, no exit from withdrawn, succeeded requires exit 0) — RED first.
+- [X] T007 Implement repository interfaces in `backend/internal/biz/script.go` (ScriptRepo, AssignmentRepo, ExecutionRecorder) — small interfaces, defined where used.
+- [X] T008 Implement the Postgres repositories in `backend/internal/data/script_repo.go` (CRUD scripts/versions/assignments, unique name, monotonic version) with a `testcontainers` repo test `backend/internal/data/script_repo_test.go`.
+- [X] T009 Store script bytes content-addressed by SHA-256 in the artifact store: add helpers in `backend/internal/data/script_repo.go` (put/get by hash) reusing `artifacts.root`; test round-trip + hash verification.
+- [X] T010 Record executions to the event/audit store: implement `ExecutionRecorder` over the existing event store in `backend/internal/data/script_repo.go`, with a current-state projection query (by host, by script, by outcome).
+- [X] T011 Register host-facing script routes (disabled when the config flag is off) in `backend/internal/netboot/bootsrv/server.go`: `/boot/scripts/{token}`, `/boot/scripts/{token}/{name}/{version}`, `/boot/scripts/{token}/result` (whole-segment wildcards) — handlers stubbed.
+- [X] T012 Render + stage the host runner: `backend/internal/netboot/scriptrun/render.go` + `backend/internal/netboot/scriptrun/scripts/runner.sh.tmpl` + a systemd `.timer`/oneshot `.service`, wired into the existing first-boot staging used by specs 002–004.
 
 **Checkpoint**: domain + storage + routes + runner scaffolding compile and pass their unit/repo tests.
 

@@ -131,6 +131,22 @@ type BootFiles struct {
 	Compose ComposeFiles `yaml:"compose"`
 	// CloudImage configures the Ubuntu minimal cloud image (004).
 	CloudImage CloudImageFiles `yaml:"cloud_image"`
+	// ScriptRepo configures the bash script repository (005).
+	ScriptRepo ScriptRepoFiles `yaml:"script_repo"`
+}
+
+// ScriptRepoFiles configures the script repository (005). Off by default
+// (Secure by Default): no host-facing script routes and no runner staging
+// until an operator enables it.
+type ScriptRepoFiles struct {
+	// Enabled turns on the host-facing script-delivery routes and stages the
+	// runner on provisioned hosts.
+	Enabled bool `yaml:"enabled"`
+	// MaxScriptBytes bounds a stored script version (default 1 MiB).
+	MaxScriptBytes int64 `yaml:"max_script_bytes"`
+	// ExecutionTimeout bounds how long a pending run may go unreported before
+	// the sweeper marks it timed_out (default 30m).
+	ExecutionTimeout Duration `yaml:"execution_timeout"`
 }
 
 // CloudImageFiles configures mirroring the Ubuntu minimal cloud image, the
@@ -283,6 +299,12 @@ func applyDefaults(c *Config) {
 	if c.Artifacts.MaxUploadBytes == 0 {
 		c.Artifacts.MaxUploadBytes = 4 << 30 // 4 GiB
 	}
+	if c.BootFiles.ScriptRepo.MaxScriptBytes == 0 {
+		c.BootFiles.ScriptRepo.MaxScriptBytes = 1 << 20 // 1 MiB
+	}
+	if c.BootFiles.ScriptRepo.ExecutionTimeout == "" {
+		c.BootFiles.ScriptRepo.ExecutionTimeout = Duration("30m")
+	}
 }
 
 func validate(c *Config) error {
@@ -314,6 +336,7 @@ func validate(c *Config) error {
 	errs = append(errs, validateFlatcar(c.BootFiles.Flatcar)...)
 	errs = append(errs, validateLifecycle(c.BootFiles)...)
 	errs = append(errs, validateCloudImage(c.BootFiles.CloudImage)...)
+	errs = append(errs, validateScriptRepo(c.BootFiles.ScriptRepo)...)
 	if len(c.BootstrapOperator.Password) < minBootstrapPasswordLen {
 		errs = append(errs, fmt.Errorf(
 			"bootstrap_operator.password must be at least %d characters", minBootstrapPasswordLen))
@@ -382,6 +405,22 @@ func validateLifecycle(b BootFiles) []error {
 	if u := b.Compose.BaseURL; u != "" {
 		if p, err := url.Parse(u); err != nil || p.Scheme != "https" || p.Host == "" {
 			errs = append(errs, fmt.Errorf("boot_files.compose.base_url must be an https URL"))
+		}
+	}
+	return errs
+}
+
+// validateScriptRepo checks the 005 script-repository bounds, when set.
+func validateScriptRepo(s ScriptRepoFiles) []error {
+	var errs []error
+	if s.MaxScriptBytes < 0 {
+		errs = append(errs, errors.New("boot_files.script_repo.max_script_bytes must not be negative"))
+	}
+	if d := string(s.ExecutionTimeout); d != "" {
+		if v, err := time.ParseDuration(d); err != nil {
+			errs = append(errs, fmt.Errorf("boot_files.script_repo.execution_timeout: %w", err))
+		} else if v <= 0 {
+			errs = append(errs, errors.New("boot_files.script_repo.execution_timeout must be positive"))
 		}
 	}
 	return errs

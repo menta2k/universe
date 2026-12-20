@@ -188,6 +188,21 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		cloudImageSource{images: cloudImages, store: artifactStore},
 		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootOptions(cfg, nfsExportRoot, composeMedia))
 
+	// Script repository (005): host-facing delivery routes are enabled only
+	// when configured (Secure by Default).
+	if cfg.BootFiles.ScriptRepo.Enabled {
+		scriptRepo := data.NewScriptRepo(d)
+		scriptBlobs, blobErr := data.NewScriptBlobStore(
+			filepath.Join(cfg.Artifacts.Root, "scripts"), cfg.BootFiles.ScriptRepo.MaxScriptBytes)
+		if blobErr != nil {
+			cleanup()
+			return nil, nil, fmt.Errorf("script blob store: %w", blobErr)
+		}
+		scriptUC := biz.NewScriptUsecase(scriptRepo, scriptRepo, scriptRepo, scriptBlobs,
+			machineRepo, cfg.BootFiles.ScriptRepo.MaxScriptBytes, log)
+		bootSrv.WithScripts(scriptUC)
+	}
+
 	return &app{
 		cfg: cfg, log: log,
 		httpSrv: httpSrv, grpcSrv: grpcSrv, tftpSrv: tftpSrv, bootSrv: bootSrv,

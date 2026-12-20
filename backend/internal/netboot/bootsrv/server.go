@@ -61,6 +61,9 @@ type Server struct {
 	log         *slog.Logger
 	httpSrv     *http.Server
 	opts        BootOptions
+	// scripts delivers the script repository to hosts (005); nil disables the
+	// routes entirely (Secure by Default).
+	scripts ScriptChannel
 }
 
 // BootOptions selects how the installer's root filesystem is delivered.
@@ -139,6 +142,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /boot/cloud-image/{version}/{file}", s.handleCloudImageDisk)
 	mux.HandleFunc("POST /boot/verify/{token}", s.handleVerify)
 	mux.HandleFunc("GET /boot/sysext/compose/{version}", s.handleSysext)
+	// Script repository (005). Registered only when enabled (Secure by
+	// Default); whole-segment wildcards per Go ServeMux.
+	if s.scripts != nil {
+		mux.HandleFunc("GET /boot/scripts/{token}", s.handleScriptPending)
+		mux.HandleFunc("GET /boot/scripts/{token}/{name}/{version}", s.handleScriptFetch)
+		mux.HandleFunc("POST /boot/scripts/{token}/result", s.handleScriptResult)
+	}
 	return mux
 }
 
