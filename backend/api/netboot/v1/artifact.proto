@@ -20,6 +20,11 @@ service ArtifactService {
   rpc ListTransfers(ListTransfersRequest) returns (ListTransfersReply) {
     option (google.api.http) = {get: "/api/v1/artifacts/transfers"};
   }
+  // ListCloudImages returns the Ubuntu cloud images and their progress (004).
+  // Also a literal path, so before /{id}.
+  rpc ListCloudImages(google.protobuf.Empty) returns (ListCloudImagesReply) {
+    option (google.api.http) = {get: "/api/v1/artifacts/cloud-images"};
+  }
   rpc GetArtifact(GetArtifactRequest) returns (BootArtifact) {
     option (google.api.http) = {get: "/api/v1/artifacts/{id}"};
   }
@@ -32,6 +37,16 @@ service ArtifactService {
   rpc FetchFlatcar(FetchFlatcarRequest) returns (FetchFlatcarReply) {
     option (google.api.http) = {
       post: "/api/v1/artifacts/flatcar:fetch"
+      body: "*"
+    };
+  }
+  // FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+  // packages added to it (004). The signature is checked before the reply;
+  // the rest runs in the background and reports media_verify and
+  // media_prepare events.
+  rpc FetchCloudImage(FetchCloudImageRequest) returns (FetchCloudImageReply) {
+    option (google.api.http) = {
+      post: "/api/v1/artifacts/cloud-image:fetch"
       body: "*"
     };
   }
@@ -54,6 +69,31 @@ service ArtifactService {
   rpc GetUpdatePackage(UpdatePackageRequest) returns (UpdatePackage) {
     option (google.api.http) = {get: "/api/v1/artifacts/update-packages/{version}"};
   }
+}
+
+message FetchCloudImageRequest {
+  string version = 1; // e.g. 20261211; empty = newest
+}
+
+message FetchCloudImageReply {
+  string version = 1; // resolved version
+  string state = 2;   // accepted | already_present | in_progress
+}
+
+message CloudImage {
+  string release = 1;
+  string version = 2;
+  string state = 3;      // downloading | verifying | preparing | ready | failed
+  string error = 4;
+  int64 size_bytes = 5;  // stored file
+  int64 disk_bytes = 6;  // disk after unpacking
+  string source = 7;     // fetched | uploaded
+  bool in_use = 8;       // needed by a profile or an open session
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message ListCloudImagesReply {
+  repeated CloudImage images = 1; // newest first
 }
 
 message FetchComposeRequest {
@@ -98,7 +138,7 @@ message FetchFlatcarReply {
 
 message BootArtifact {
   string id = 1;
-  string kind = 2;           // kernel | initrd | ipxe_bin | other | flatcar_image | signature | flatcar_update | compose_sysext
+  string kind = 2;           // kernel | initrd | ipxe_bin | other | flatcar_image | signature | flatcar_update | compose_sysext | cloud_image | support_packages
   string ubuntu_release = 3; // Legacy: jammy | noble | empty (ubuntu rows only)
   string filename = 4;
   int64 size_bytes = 5;
@@ -106,7 +146,7 @@ message BootArtifact {
   string uploaded_by = 7;
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp updated_at = 9;
-  string os_family = 10; // ubuntu | flatcar | empty (unscoped files)
+  string os_family = 10; // ubuntu | flatcar | ubuntu_cloud | empty (unscoped files)
   string release = 11;   // ubuntu codename or flatcar channel
   string version = 12;   // flatcar version; empty for ubuntu
 }

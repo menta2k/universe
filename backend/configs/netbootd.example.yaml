@@ -91,6 +91,16 @@ boot_files:
     versions: []                 # e.g. ["5.8.1"]
     base_url: ""                 # default https://extensions.flatcar.org/extensions/docker-compose/
 
+  # Ubuntu minimal cloud image for virtual machines (004, amd64, 24.04). The
+  # image and the packages added to it are checked against Ubuntu's signing
+  # keys. Also mirrors the newest Flatcar stable release, which installs it.
+  cloud_image:
+    enabled: false
+    base_url: ""                 # default https://cloud-images.ubuntu.com/minimal/releases (https only)
+    archive_url: ""              # default https://archive.ubuntu.com/ubuntu
+    signing_key_file: ""         # default: embedded Ubuntu cloud image key
+    archive_key_file: ""         # default: embedded Ubuntu archive key
+
 boot:
   debug: false                   # adds flatcar.autologin to Flatcar kernel cmdlines
   verify_url: ""                 # base URL installed hosts reach for /boot/verify; default external_boot_url

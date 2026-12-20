@@ -97,7 +97,7 @@ func (u *SessionUsecase) needsVerify(ctx context.Context, sess *Session, ok bool
 	if err != nil {
 		return false, fmt.Errorf("load profile: %w", err)
 	}
-	return p.OSFamily == OSFlatcar, nil
+	return p.OSFamily.VerifiesFirstBoot(), nil
 }
 
 // InstallReport is the installer callback form. Reason and Found are set by
@@ -239,8 +239,16 @@ func requiredChecks(p *Profile, m *Machine) []string {
 	if m.InstallNetwork.Address != "" {
 		req = append(req, "prod_address")
 	}
-	if p == nil || p.OSFamily != OSFlatcar {
+	if p == nil {
 		return req
+	}
+	switch p.OSFamily {
+	case OSFlatcar:
+	case OSUbuntu, "":
+		return req
+	default:
+		// Never reported by any host: a family without its own list cannot pass.
+		return append(req, "unsupported_os_family")
 	}
 	req = append(req, "update_conf")
 	if p.DataDiskEnabled {

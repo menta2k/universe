@@ -28,6 +28,12 @@ const (
 	// ArtifactComposeSysext is a docker-compose systemd-sysext image, pinned
 	// by SHA-256 (003).
 	ArtifactComposeSysext ArtifactKind = "compose_sysext"
+	// ArtifactCloudImage is the disk of an Ubuntu cloud image, compressed
+	// with zstd (004).
+	ArtifactCloudImage ArtifactKind = "cloud_image"
+	// ArtifactSupportPackages is a tar of the packages added to a cloud
+	// image: firewall and guest agent (004).
+	ArtifactSupportPackages ArtifactKind = "support_packages"
 )
 
 // PinSource records how a media pin was first established.
@@ -76,10 +82,13 @@ type ArtifactKey struct {
 
 // BootPath is the {key} segment of /boot/file/{key}/{kind}.
 func (k ArtifactKey) BootPath() string {
-	if k.OSFamily == OSFlatcar {
+	switch k.OSFamily {
+	case OSFlatcar:
 		return "flatcar-" + k.Version
+	case OSUbuntu, "":
+		return k.Release
 	}
-	return k.Release
+	return "" // no kernel and initrd of its own
 }
 
 // ParseBootKey parses a BootPath segment back into a key.
@@ -102,6 +111,8 @@ func (a *Artifact) key() (ArtifactKey, bool) {
 	switch {
 	case a.OSFamily == OSFlatcar:
 		return ArtifactKey{OSFamily: OSFlatcar, Release: a.Release, Version: a.Version}, true
+	case a.OSFamily == OSUbuntuCloud:
+		return ArtifactKey{OSFamily: OSUbuntuCloud, Release: a.Release, Version: a.Version}, true
 	case a.OSFamily == OSUbuntu || a.UbuntuRelease != "":
 		rel := a.Release
 		if rel == "" {
@@ -139,9 +150,8 @@ type Artifact struct {
 // release/kind (FR-017). The service maps it to HTTP 409.
 var ErrArtifactInUse = errors.New("artifact is referenced by a profile release set")
 
-// ErrUpstreamUnavailable means the Flatcar release server could not be
-// reached, refused the request or lacks the requested version (HTTP 502).
-var ErrUpstreamUnavailable = errors.New("flatcar release server unavailable")
+// ErrUpstreamUnavailable means a release server could not be reached, refused the request or lacks the requested version (HTTP 502).
+var ErrUpstreamUnavailable = errors.New("release server unavailable")
 
 // ErrSignatureInvalid rejects a Flatcar file whose detached OpenPGP signature
 // is missing or does not verify against the trusted keyring (C3).

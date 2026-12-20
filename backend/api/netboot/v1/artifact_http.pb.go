@@ -22,11 +22,13 @@ const _ = http.SupportPackageIsVersion1
 
 const OperationArtifactServiceDeleteArtifact = "/netboot.v1.ArtifactService/DeleteArtifact"
 const OperationArtifactServiceDeleteComposePin = "/netboot.v1.ArtifactService/DeleteComposePin"
+const OperationArtifactServiceFetchCloudImage = "/netboot.v1.ArtifactService/FetchCloudImage"
 const OperationArtifactServiceFetchCompose = "/netboot.v1.ArtifactService/FetchCompose"
 const OperationArtifactServiceFetchFlatcar = "/netboot.v1.ArtifactService/FetchFlatcar"
 const OperationArtifactServiceGetArtifact = "/netboot.v1.ArtifactService/GetArtifact"
 const OperationArtifactServiceGetUpdatePackage = "/netboot.v1.ArtifactService/GetUpdatePackage"
 const OperationArtifactServiceListArtifacts = "/netboot.v1.ArtifactService/ListArtifacts"
+const OperationArtifactServiceListCloudImages = "/netboot.v1.ArtifactService/ListCloudImages"
 const OperationArtifactServiceListTransfers = "/netboot.v1.ArtifactService/ListTransfers"
 
 type ArtifactServiceHTTPServer interface {
@@ -34,6 +36,11 @@ type ArtifactServiceHTTPServer interface {
 	// DeleteComposePin DeleteComposePin removes a Compose version's pin; refused (409) while a
 	// profile references the version.
 	DeleteComposePin(context.Context, *ComposePinRequest) (*emptypb.Empty, error)
+	// FetchCloudImage FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+	// packages added to it (004). The signature is checked before the reply;
+	// the rest runs in the background and reports media_verify and
+	// media_prepare events.
+	FetchCloudImage(context.Context, *FetchCloudImageRequest) (*FetchCloudImageReply, error)
 	// FetchCompose FetchCompose mirrors a docker-compose sysext image, verifies it against
 	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
 	// FetchFlatcar; progress arrives as media_verify events.
@@ -47,6 +54,9 @@ type ArtifactServiceHTTPServer interface {
 	// for a mirrored Flatcar update payload (003).
 	GetUpdatePackage(context.Context, *UpdatePackageRequest) (*UpdatePackage, error)
 	ListArtifacts(context.Context, *PageRequest) (*ListArtifactsReply, error)
+	// ListCloudImages ListCloudImages returns the Ubuntu cloud images and their progress (004).
+	// Also a literal path, so before /{id}.
+	ListCloudImages(context.Context, *emptypb.Empty) (*ListCloudImagesReply, error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersReply, error)
 }
@@ -55,9 +65,11 @@ func RegisterArtifactServiceHTTPServer(s *http.Server, srv ArtifactServiceHTTPSe
 	r := s.Route("/")
 	r.GET("/api/v1/artifacts", _ArtifactService_ListArtifacts0_HTTP_Handler(srv))
 	r.GET("/api/v1/artifacts/transfers", _ArtifactService_ListTransfers0_HTTP_Handler(srv))
+	r.GET("/api/v1/artifacts/cloud-images", _ArtifactService_ListCloudImages0_HTTP_Handler(srv))
 	r.GET("/api/v1/artifacts/{id}", _ArtifactService_GetArtifact0_HTTP_Handler(srv))
 	r.DELETE("/api/v1/artifacts/{id}", _ArtifactService_DeleteArtifact0_HTTP_Handler(srv))
 	r.POST("/api/v1/artifacts/flatcar:fetch", _ArtifactService_FetchFlatcar0_HTTP_Handler(srv))
+	r.POST("/api/v1/artifacts/cloud-image:fetch", _ArtifactService_FetchCloudImage0_HTTP_Handler(srv))
 	r.POST("/api/v1/artifacts/compose:fetch", _ArtifactService_FetchCompose0_HTTP_Handler(srv))
 	r.DELETE("/api/v1/artifacts/compose-pins/{version}", _ArtifactService_DeleteComposePin0_HTTP_Handler(srv))
 	r.GET("/api/v1/artifacts/update-packages/{version}", _ArtifactService_GetUpdatePackage0_HTTP_Handler(srv))
@@ -97,6 +109,25 @@ func _ArtifactService_ListTransfers0_HTTP_Handler(srv ArtifactServiceHTTPServer)
 			return err
 		}
 		reply := out.(*ListTransfersReply)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _ArtifactService_ListCloudImages0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in emptypb.Empty
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceListCloudImages)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.ListCloudImages(ctx, req.(*emptypb.Empty))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ListCloudImagesReply)
 		return ctx.Result(200, reply)
 	}
 }
@@ -163,6 +194,28 @@ func _ArtifactService_FetchFlatcar0_HTTP_Handler(srv ArtifactServiceHTTPServer) 
 			return err
 		}
 		reply := out.(*FetchFlatcarReply)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _ArtifactService_FetchCloudImage0_HTTP_Handler(srv ArtifactServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in FetchCloudImageRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationArtifactServiceFetchCloudImage)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.FetchCloudImage(ctx, req.(*FetchCloudImageRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*FetchCloudImageReply)
 		return ctx.Result(200, reply)
 	}
 }
@@ -238,6 +291,11 @@ type ArtifactServiceHTTPClient interface {
 	// DeleteComposePin DeleteComposePin removes a Compose version's pin; refused (409) while a
 	// profile references the version.
 	DeleteComposePin(ctx context.Context, req *ComposePinRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
+	// FetchCloudImage FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+	// packages added to it (004). The signature is checked before the reply;
+	// the rest runs in the background and reports media_verify and
+	// media_prepare events.
+	FetchCloudImage(ctx context.Context, req *FetchCloudImageRequest, opts ...http.CallOption) (rsp *FetchCloudImageReply, err error)
 	// FetchCompose FetchCompose mirrors a docker-compose sysext image, verifies it against
 	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
 	// FetchFlatcar; progress arrives as media_verify events.
@@ -251,6 +309,9 @@ type ArtifactServiceHTTPClient interface {
 	// for a mirrored Flatcar update payload (003).
 	GetUpdatePackage(ctx context.Context, req *UpdatePackageRequest, opts ...http.CallOption) (rsp *UpdatePackage, err error)
 	ListArtifacts(ctx context.Context, req *PageRequest, opts ...http.CallOption) (rsp *ListArtifactsReply, err error)
+	// ListCloudImages ListCloudImages returns the Ubuntu cloud images and their progress (004).
+	// Also a literal path, so before /{id}.
+	ListCloudImages(ctx context.Context, req *emptypb.Empty, opts ...http.CallOption) (rsp *ListCloudImagesReply, err error)
 	// ListTransfers Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(ctx context.Context, req *ListTransfersRequest, opts ...http.CallOption) (rsp *ListTransfersReply, err error)
 }
@@ -285,6 +346,23 @@ func (c *ArtifactServiceHTTPClientImpl) DeleteComposePin(ctx context.Context, in
 	opts = append(opts, http.Operation(OperationArtifactServiceDeleteComposePin))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FetchCloudImage FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+// packages added to it (004). The signature is checked before the reply;
+// the rest runs in the background and reports media_verify and
+// media_prepare events.
+func (c *ArtifactServiceHTTPClientImpl) FetchCloudImage(ctx context.Context, in *FetchCloudImageRequest, opts ...http.CallOption) (*FetchCloudImageReply, error) {
+	var out FetchCloudImageReply
+	pattern := "/api/v1/artifacts/cloud-image:fetch"
+	path := binding.EncodeURL(pattern, in, false)
+	opts = append(opts, http.Operation(OperationArtifactServiceFetchCloudImage))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -356,6 +434,21 @@ func (c *ArtifactServiceHTTPClientImpl) ListArtifacts(ctx context.Context, in *P
 	pattern := "/api/v1/artifacts"
 	path := binding.EncodeURL(pattern, in, true)
 	opts = append(opts, http.Operation(OperationArtifactServiceListArtifacts))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListCloudImages ListCloudImages returns the Ubuntu cloud images and their progress (004).
+// Also a literal path, so before /{id}.
+func (c *ArtifactServiceHTTPClientImpl) ListCloudImages(ctx context.Context, in *emptypb.Empty, opts ...http.CallOption) (*ListCloudImagesReply, error) {
+	var out ListCloudImagesReply
+	pattern := "/api/v1/artifacts/cloud-images"
+	path := binding.EncodeURL(pattern, in, true)
+	opts = append(opts, http.Operation(OperationArtifactServiceListCloudImages))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
 	if err != nil {

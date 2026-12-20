@@ -3,7 +3,8 @@
  * Profile preview drawer: renders the profile's install config and kernel
  * cmdline (credentials redacted server-side) in a readonly monospace block.
  * Ubuntu profiles show autoinstall YAML; Flatcar profiles show the Ignition
- * JSON, pretty-printed, with a copy button. Server warnings (no DNS, missing
+ * JSON, pretty-printed, with a copy button; Ubuntu cloud image profiles show
+ * the cloud-init files and the install script. Server warnings (no DNS, missing
  * boot files, ...) appear as alerts above. Loads via the profiles store.
  */
 import { computed, ref, watch } from 'vue'
@@ -30,6 +31,9 @@ const userData = ref('')
 const cmdline = ref('')
 const warnings = ref<readonly string[]>([])
 const copied = ref(false)
+
+/** Further documents, shown only when the server sent them (cloud image). */
+const extras = ref<readonly { key: string; title: string; text: string }[]>([])
 
 const isFlatcar = computed(() => props.osFamily === 'flatcar')
 const userDataLabel = computed(() =>
@@ -60,12 +64,18 @@ async function load(id: string): Promise<void> {
   userData.value = ''
   cmdline.value = ''
   warnings.value = []
+  extras.value = []
   copied.value = false
   try {
     const preview = await store.previewProfile(id)
     userData.value = isFlatcar.value ? prettyJson(preview.user_data) : preview.user_data
     cmdline.value = preview.cmdline
     warnings.value = preview.warnings
+    extras.value = [
+      { key: 'network-config', title: 'Network settings (YAML)', text: preview.network_config },
+      { key: 'meta-data', title: 'Host name and identity (YAML)', text: preview.meta_data },
+      { key: 'install-script', title: 'Install script', text: preview.install_script },
+    ].filter((doc) => doc.text)
   } catch (e: unknown) {
     errorText.value = e instanceof Error ? e.message : 'Failed to render preview'
   } finally {
@@ -132,6 +142,10 @@ watch(
           </v-btn>
         </div>
         <pre class="preview-block" data-testid="preview-user-data">{{ userData || '—' }}</pre>
+        <template v-for="doc in extras" :key="doc.key">
+          <div class="text-subtitle-2 mt-4 mb-1">{{ doc.title }}</div>
+          <pre class="preview-block" :data-testid="`preview-${doc.key}`">{{ doc.text }}</pre>
+        </template>
       </template>
     </div>
   </v-navigation-drawer>

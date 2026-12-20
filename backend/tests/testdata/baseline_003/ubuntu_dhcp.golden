@@ -1,0 +1,40 @@
+--- boot script ---
+#!ipxe
+kernel http://boot:8082/boot/file/noble/kernel initrd=initrd autoinstall ds=nocloud;s=http://boot:8082/boot/seed/install-token-AAAAAAAAAAAAAAAA/
+initrd http://boot:8082/boot/file/noble/initrd
+boot
+
+--- user-data ---
+#cloud-config
+autoinstall:
+    error-commands:
+        - wget -qO- --post-data=status=error http://boot:8082/boot/report/install-token-AAAAAAAAAAAAAAAA
+    identity:
+        hostname: node1
+        password: $6$rounds=4096$salt$hashedpw
+        username: ubuntu
+    keyboard:
+        layout: gb
+        variant: ""
+    late-commands:
+        - curtin in-target -- systemctl enable foo
+        - curtin in-target -- touch /done
+        - wget -qO- --post-data=status=ok http://boot:8082/boot/report/install-token-AAAAAAAAAAAAAAAA
+    locale: en_GB.UTF-8
+    packages:
+        - curl
+        - openssh-server
+    ssh:
+        allow-pw: false
+        authorized-keys:
+            - ssh-ed25519 AAAAC3Nza test@host
+        install-server: true
+    storage:
+        layout:
+            name: lvm
+    timezone: Europe/London
+    version: 1
+
+--- meta-data ---
+instance-id: sess-42
+local-hostname: node1

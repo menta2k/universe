@@ -68,8 +68,8 @@ message Profile {
   string install_username = 19; // login account; empty => "ubuntu"
   bool has_password = 20;       // whether a login password is set (hash never returned)
   repeated string default_dns = 21; // fallback DNS for machine production networks
-  string os_family = 22;       // ubuntu | flatcar (immutable after create)
-  string release = 23;         // ubuntu: jammy|noble; flatcar: stable|beta|alpha
+  string os_family = 22;       // ubuntu | flatcar | ubuntu_cloud (immutable after create)
+  string release = 23;         // ubuntu: jammy|noble; flatcar: stable|beta|alpha; ubuntu_cloud: noble
   string flatcar_version = 24; // flatcar: pinned version, empty = newest stored for the channel
   string install_disk = 25;    // flatcar: target disk, default /dev/sda
   string butane_extra = 26;    // flatcar: optional Butane merged into the target config
@@ -84,6 +84,10 @@ message Profile {
   string data_fs = 34; // ext4 | xfs ; "" = ext4
   string compose_version = 35; // "" = no Compose
   repeated string compose_stacks = 36;
+  // Ubuntu minimal cloud image (004-ubuntu-cloud-image); empty on other families.
+  string cloud_image_version = 37; // pinned image, empty = newest ready
+  string data_mount = 38;          // folder of the data disk, empty = /data
+  bool guest_agent = 39;           // install Proxmox's guest agent
 }
 
 message ProfileInput {
@@ -124,6 +128,10 @@ message ProfileInput {
   string data_fs = 30; // ext4 | xfs ; "" = ext4
   string compose_version = 31; // "" = no Compose
   repeated string compose_stacks = 32;
+  // Ubuntu minimal cloud image (004-ubuntu-cloud-image); rejected on other families.
+  string cloud_image_version = 33; // e.g. 20261211; must be ready
+  string data_mount = 34;
+  optional bool guest_agent = 35;  // omitted = on
 }
 
 message GetProfileRequest {
@@ -138,7 +146,7 @@ message UpdateProfileRequest {
 message CloneProfileRequest {
   string id = 1;
   string new_name = 2;
-  string os_family = 3; // optional: clone into the other family, resetting fields that don't apply
+  string os_family = 3; // optional: clone into another family, resetting fields that don't apply
 }
 
 message PreviewProfileRequest {
@@ -152,6 +160,11 @@ message PreviewProfileReply {
   string user_data = 1;
   string cmdline = 2;
   repeated string warnings = 3;
+  // ubuntu_cloud only: the other files written to the installed disk, and the
+  // script that installs it.
+  string network_config = 4;
+  string meta_data = 5;
+  string install_script = 6;
 }
 
 message ListProfilesReply {

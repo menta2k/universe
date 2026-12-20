@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -11,6 +12,7 @@ import (
 	v1 "github.com/menta2k/universe/backend/api/netboot/v1"
 	"github.com/menta2k/universe/backend/internal/biz"
 	"github.com/menta2k/universe/backend/internal/netboot/autoinstall"
+	"github.com/menta2k/universe/backend/internal/netboot/cloudimage"
 	"github.com/menta2k/universe/backend/internal/netboot/ignition"
 	"github.com/menta2k/universe/backend/internal/server"
 )
@@ -27,6 +29,14 @@ type ProfileService struct {
 	// 003: the internal update server and the Compose pin lookup.
 	updateURL   string
 	composePins ComposePins
+	// 004: the cloud images that are ready to install.
+	images biz.CloudImageCatalog
+}
+
+// WithCloudImagePreview lets previews tell whether an image is ready.
+func (s *ProfileService) WithCloudImagePreview(images biz.CloudImageCatalog) *ProfileService {
+	s.images = images
+	return s
 }
 
 // ComposePins looks up the pinned hash of a Compose version.
@@ -98,6 +108,7 @@ func toProfileReply(p *biz.Profile) *v1.Profile {
 		RebootStrategy: string(p.RebootStrategy), WindowStart: p.WindowStart, WindowLength: p.WindowLength,
 		DataDiskEnabled: p.DataDiskEnabled, DataFs: string(p.DataFS),
 		ComposeVersion: p.ComposeVersion, ComposeStacks: p.ComposeStacks,
+		CloudImageVersion: p.CloudImageVersion, DataMount: p.DataMount, GuestAgent: p.GuestAgent,
 	}
 }
 
@@ -121,6 +132,7 @@ func parseInput(in *v1.ProfileInput) (biz.ProfileInput, error) {
 		WindowStart:    in.GetWindowStart(), WindowLength: in.GetWindowLength(),
 		DataDiskEnabled: in.GetDataDiskEnabled(), DataFS: biz.DataFS(in.GetDataFs()),
 		ComposeVersion: in.GetComposeVersion(), ComposeStacks: in.GetComposeStacks(),
+		CloudImageVersion: in.GetCloudImageVersion(), DataMount: in.GetDataMount(), GuestAgent: in.GuestAgent,
 	}
 	if s := in.GetStorageLayout(); s != "" {
 		if err := json.Unmarshal([]byte(s), &out.StorageLayout); err != nil {
@@ -209,8 +221,15 @@ func (s *ProfileService) PreviewProfile(ctx context.Context, req *v1.PreviewProf
 			return nil, mapErr(err)
 		}
 	}
-	if p.OSFamily == biz.OSFlatcar {
+	switch p.OSFamily {
+	case biz.OSFlatcar:
 		return s.previewFlatcar(ctx, machine, p)
+	case biz.OSUbuntuCloud:
+		return s.previewCloudImage(ctx, machine, p)
+	case biz.OSUbuntu, "":
+	default:
+		return nil, server.ErrValidation("preview is not available",
+			map[string]string{"os_family": "is not supported"})
 	}
 	userData, cmdline, err := autoinstall.PreviewRedacted(machine, p)
 	if err != nil {
@@ -238,4 +257,24 @@ func (s *ProfileService) previewFlatcar(ctx context.Context, machine *biz.Machin
 			map[string]string{"butane_extra": err.Error()})
 	}
 	return &v1.PreviewProfileReply{UserData: res.Config, Cmdline: res.Cmdline, Warnings: res.Warnings}, nil
+}
+
+func (s *ProfileService) previewCloudImage(ctx context.Context, machine *biz.Machine, p *biz.Profile) (*v1.PreviewProfileReply, error) {
+	var ready []string
+	if s.images != nil {
+		var err error
+		if ready, err = s.images.ReadyCloudImages(ctx, p.Release); err != nil {
+			return nil, mapErr(err)
+		}
+	}
+	res, err := cloudimage.Preview(cloudimage.PreviewInput{
+		Machine: machine, Profile: p, BootURL: s.bootURL,
+		ImageReady: len(ready) > 0 && (p.CloudImageVersion == "" || slices.Contains(ready, p.CloudImageVersion)),
+	})
+	if err != nil {
+		return nil, server.ErrValidation("profile does not render to a valid document",
+			map[string]string{"profile": err.Error()})
+	}
+	return &v1.PreviewProfileReply{UserData: res.UserData, NetworkConfig: res.NetworkConfig, MetaData: res.MetaData,
+		Cmdline: res.Cmdline, Warnings: res.Warnings}, nil
 }

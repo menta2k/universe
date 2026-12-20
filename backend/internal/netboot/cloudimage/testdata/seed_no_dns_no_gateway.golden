@@ -1,0 +1,27 @@
+--- user-data ---
+#cloud-config
+manage_etc_hosts: localhost
+disable_root: true
+ssh_pwauth: false
+users:
+  - name: ubuntu
+    groups:
+      - adm
+      - sudo
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3Nza ops@host
+--- meta-data ---
+instance-id: 0b6c1a52-5f0e-4f0e-9d7e-3f6f2a1c9d11
+local-hostname: web1
+--- network-config ---
+version: 2
+ethernets:
+  prod:
+    match:
+      macaddress: __PROD_MAC__
+    dhcp4: false
+    addresses:
+      - 192.0.2.10/24

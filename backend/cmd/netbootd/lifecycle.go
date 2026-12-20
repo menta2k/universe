@@ -113,8 +113,8 @@ func (a *app) publishBacklog(ctx context.Context) {
 	}
 }
 
-// startMediaAutoFetch runs the best-effort Flatcar (002) and Compose (003)
-// startup fetches, and publishes the Nebraska backlog.
+// startMediaAutoFetch runs the best-effort Flatcar (002), Compose (003) and
+// Ubuntu cloud image (004) startup fetches, and publishes the Nebraska backlog.
 func (a *app) startMediaAutoFetch(ctx context.Context, g *errgroup.Group) {
 	g.Go(func() error {
 		a.publishBacklog(ctx)
@@ -123,6 +123,12 @@ func (a *app) startMediaAutoFetch(ctx context.Context, g *errgroup.Group) {
 	if a.cfg.BootFiles.Flatcar.AutoFetch {
 		g.Go(func() error {
 			a.ensureFlatcar(ctx)
+			return nil
+		})
+	}
+	if a.cfg.BootFiles.CloudImage.Enabled {
+		g.Go(func() error {
+			a.ensureCloudImage(ctx)
 			return nil
 		})
 	}

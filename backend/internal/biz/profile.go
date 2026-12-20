@@ -40,19 +40,23 @@ type Profile struct {
 	FirewallAllow  []string // extra inbound ports, e.g. tcp/6443
 	ButaneExtra    string   // optional operator Butane merged into the target config
 	// Flatcar lifecycle fields (003-flatcar-lifecycle; zero for Ubuntu).
-	UpdateSource       UpdateSource   // "" = default (ResolveUpdateSource)
-	UpdateGroup        string         // "" = the profile's channel
-	RebootStrategy     RebootStrategy // reboot | off
-	WindowStart        string         // locksmith window start, "" = no window
-	WindowLength       string         // Go duration, set iff WindowStart is
-	DataDiskEnabled    bool
-	DataFS             DataFS   // ext4 | xfs
-	ComposeVersion     string   // "" = no Compose
-	ComposeStacks      []string // stacks started at boot from /var/lib/apps/<name>
-	KeyboardLayout     string   // e.g. "us", "gb", "de"
-	KeyboardVariant    string   // optional, e.g. "dvorak"
-	Locale             string   // e.g. "en_US.UTF-8"
-	Timezone           string   // optional IANA tz, e.g. "Europe/Sofia"
+	UpdateSource    UpdateSource   // "" = default (ResolveUpdateSource)
+	UpdateGroup     string         // "" = the profile's channel
+	RebootStrategy  RebootStrategy // reboot | off
+	WindowStart     string         // locksmith window start, "" = no window
+	WindowLength    string         // Go duration, set iff WindowStart is
+	DataDiskEnabled bool
+	DataFS          DataFS   // ext4 | xfs
+	ComposeVersion  string   // "" = no Compose
+	ComposeStacks   []string // stacks started at boot from /var/lib/apps/<name>
+	// Ubuntu cloud image fields (004; zero for other families).
+	CloudImageVersion  string // pinned image, "" = newest ready
+	DataMount          string // folder of the data disk, "" = /data
+	GuestAgent         bool   // install Proxmox's guest agent
+	KeyboardLayout     string // e.g. "us", "gb", "de"
+	KeyboardVariant    string // optional, e.g. "dvorak"
+	Locale             string // e.g. "en_US.UTF-8"
+	Timezone           string // optional IANA tz, e.g. "Europe/Sofia"
 	StorageLayout      StorageLayout
 	NetworkConfig      map[string]any
 	DefaultDNS         []string
@@ -120,6 +124,8 @@ type ProfileUsecase struct {
 	internalUpdates bool
 	// compose lists the mirrored, pinned Compose versions (003).
 	compose ComposeCatalog
+	// cloudImages lists the Ubuntu cloud images ready to install (004).
+	cloudImages CloudImageCatalog
 }
 
 func NewProfileUsecase(repo ProfileRepo, validator AutoinstallValidator, hasher PasswordHasher, log *slog.Logger) *ProfileUsecase {
@@ -135,11 +141,17 @@ func (u *ProfileUsecase) WithButaneValidator(v ButaneValidator) *ProfileUsecase 
 // checkRender validates what the profile renders to: the autoinstall document
 // for Ubuntu, the extra Butane snippet for Flatcar.
 func (u *ProfileUsecase) checkRender(p *Profile) error {
-	if p.OSFamily != OSFlatcar {
+	switch p.OSFamily {
+	case OSUbuntu, "":
 		if err := u.validator.Validate(p); err != nil {
 			return renderValidationError(err)
 		}
 		return nil
+	case OSUbuntuCloud:
+		return nil // every field is checked on its own; nothing is merged in
+	case OSFlatcar:
+	default:
+		return &ValidationError{Fields: map[string]string{"os_family": "is not supported"}}
 	}
 	if p.ButaneExtra == "" || u.butane == nil {
 		return nil
@@ -167,15 +179,19 @@ type ProfileInput struct {
 	FirewallAllow  []string
 	ButaneExtra    string
 	// Flatcar lifecycle fields (003-flatcar-lifecycle; zero for Ubuntu).
-	UpdateSource       UpdateSource   // "" = default (ResolveUpdateSource)
-	UpdateGroup        string         // "" = the profile's channel
-	RebootStrategy     RebootStrategy // reboot | off
-	WindowStart        string         // locksmith window start, "" = no window
-	WindowLength       string         // Go duration, set iff WindowStart is
-	DataDiskEnabled    bool
-	DataFS             DataFS   // ext4 | xfs
-	ComposeVersion     string   // "" = no Compose
-	ComposeStacks      []string // stacks started at boot from /var/lib/apps/<name>
+	UpdateSource    UpdateSource   // "" = default (ResolveUpdateSource)
+	UpdateGroup     string         // "" = the profile's channel
+	RebootStrategy  RebootStrategy // reboot | off
+	WindowStart     string         // locksmith window start, "" = no window
+	WindowLength    string         // Go duration, set iff WindowStart is
+	DataDiskEnabled bool
+	DataFS          DataFS   // ext4 | xfs
+	ComposeVersion  string   // "" = no Compose
+	ComposeStacks   []string // stacks started at boot from /var/lib/apps/<name>
+	// Ubuntu cloud image fields (004; zero for other families).
+	CloudImageVersion  string // "" = newest ready image
+	DataMount          string // "" = /data
+	GuestAgent         *bool  // nil = on
 	KeyboardLayout     string
 	KeyboardVariant    string
 	Locale             string
@@ -252,8 +268,10 @@ func (in *ProfileInput) validate() error {
 		in.validateUbuntu(fields)
 	case OSFlatcar:
 		in.validateFlatcar(fields)
+	case OSUbuntuCloud:
+		in.validateCloud(fields)
 	default:
-		fields["os_family"] = "must be ubuntu or flatcar"
+		fields["os_family"] = "must be ubuntu, flatcar or ubuntu_cloud"
 	}
 	if len(fields) > 0 {
 		return &ValidationError{Fields: fields}
@@ -308,6 +326,7 @@ func (in *ProfileInput) validateUbuntu(fields map[string]string) {
 	setIf(fields, in.FlatcarVersion != "", "flatcar_version", notUbuntu)
 	setIf(fields, len(in.FirewallAllow) > 0, "firewall_allow", notUbuntu)
 	in.rejectLifecycle(fields)
+	in.rejectCloudFields(fields, notUbuntu)
 }
 
 // validateFlatcar rejects Ubuntu-only fields and checks the Flatcar ones.
@@ -326,14 +345,7 @@ func (in *ProfileInput) validateFlatcar(fields map[string]string) {
 	if len(in.SSHAuthorizedKeys) == 0 {
 		fields["ssh_authorized_keys"] = "flatcar profiles need at least one SSH key"
 	}
-	if len(in.FirewallAllow) > MaxFirewallAllow {
-		fields["firewall_allow"] = fmt.Sprintf("at most %d entries", MaxFirewallAllow)
-	}
-	for i, e := range in.FirewallAllow {
-		if msg := checkFirewallEntry(e); msg != "" {
-			fields[fmt.Sprintf("firewall_allow[%d]", i)] = msg
-		}
-	}
+	in.validateFirewall(fields)
 	setIf(fields, in.StorageLayout.Mode != "" || in.StorageLayout.Custom != nil, "storage_layout", notFlatcar)
 	setIf(fields, len(in.NetworkConfig) > 0, "network_config", notFlatcar)
 	setIf(fields, len(in.Packages) > 0, "packages", notFlatcar)
@@ -344,8 +356,21 @@ func (in *ProfileInput) validateFlatcar(fields map[string]string) {
 	setIf(fields, in.Locale != "" && in.Locale != defaultLocale, "locale", notFlatcar)
 	setIf(fields, in.Timezone != "", "timezone", notFlatcar)
 	in.validateLifecycle(fields)
+	in.rejectCloudFields(fields, notFlatcar)
 	// The accepted UI defaults are not stored on a Flatcar profile.
 	in.KeyboardLayout, in.Locale = "", ""
+}
+
+// validateFirewall checks the extra inbound ports, one error per entry.
+func (in *ProfileInput) validateFirewall(fields map[string]string) {
+	if len(in.FirewallAllow) > MaxFirewallAllow {
+		fields["firewall_allow"] = fmt.Sprintf("at most %d entries", MaxFirewallAllow)
+	}
+	for i, e := range in.FirewallAllow {
+		if msg := checkFirewallEntry(e); msg != "" {
+			fields[fmt.Sprintf("firewall_allow[%d]", i)] = msg
+		}
+	}
 }
 
 func setIf(fields map[string]string, cond bool, field, msg string) {
@@ -371,6 +396,8 @@ func (in *ProfileInput) toProfile() *Profile {
 		RebootStrategy: in.RebootStrategy, WindowStart: in.WindowStart, WindowLength: in.WindowLength,
 		DataDiskEnabled: in.DataDiskEnabled, DataFS: in.DataFS,
 		ComposeVersion: in.ComposeVersion, ComposeStacks: in.ComposeStacks,
+		CloudImageVersion: in.CloudImageVersion, DataMount: in.DataMount,
+		GuestAgent: in.GuestAgent != nil && *in.GuestAgent,
 	}
 }
 
@@ -484,7 +511,12 @@ func (u *ProfileUsecase) Clone(ctx context.Context, id, newName string, family O
 
 // switchFamily resets p's family-specific settings for family.
 func switchFamily(p *Profile, family OSFamily) error {
+	leaveCloud(p)
 	switch family {
+	case OSUbuntuCloud:
+		if err := switchToCloud(p); err != nil {
+			return err
+		}
 	case OSFlatcar:
 		if len(p.SSHAuthorizedKeys) == 0 {
 			return &ValidationError{Fields: map[string]string{
@@ -500,7 +532,7 @@ func switchFamily(p *Profile, family OSFamily) error {
 		p.KeyboardLayout, p.Locale = defaultKeyboardLayout, defaultLocale
 		resetLifecycle(p)
 	default:
-		return &ValidationError{Fields: map[string]string{"os_family": "must be ubuntu or flatcar"}}
+		return &ValidationError{Fields: map[string]string{"os_family": "must be ubuntu, flatcar or ubuntu_cloud"}}
 	}
 	p.OSFamily = family
 	return nil

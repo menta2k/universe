@@ -32,16 +32,25 @@ const headers = [
   { title: 'Actions', key: 'actions', sortable: false, align: 'end' as const },
 ]
 
-const OS_LABELS: Readonly<Record<OSFamily, string>> = { ubuntu: 'Ubuntu', flatcar: 'Flatcar' }
-const OS_COLORS: Readonly<Record<OSFamily, string>> = { ubuntu: 'deep-orange', flatcar: 'blue' }
+const OS_LABELS: Readonly<Record<OSFamily, string>> = {
+  ubuntu: 'Ubuntu',
+  flatcar: 'Flatcar',
+  ubuntu_cloud: 'Ubuntu cloud image',
+}
+const OS_COLORS: Readonly<Record<OSFamily, string>> = {
+  ubuntu: 'deep-orange',
+  flatcar: 'blue',
+  ubuntu_cloud: 'purple',
+}
 const OS_ITEMS = [
   { title: 'Ubuntu', value: 'ubuntu' as const },
   { title: 'Flatcar Container Linux', value: 'flatcar' as const },
+  { title: 'Ubuntu cloud image (VM)', value: 'ubuntu_cloud' as const },
 ]
 
 function releaseLabel(profile: Profile): string {
-  const pinned = profile.os_family === 'flatcar' && profile.flatcar_version
-  return pinned ? `${profile.release} · ${profile.flatcar_version}` : profile.release
+  const pinned = profile.flatcar_version || profile.cloud_image_version
+  return pinned ? `${profile.release} · ${pinned}` : profile.release
 }
 
 function onTableOptions(options: { page: number; itemsPerPage: number }): void {

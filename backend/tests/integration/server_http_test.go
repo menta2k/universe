@@ -34,6 +34,8 @@ type fullServerOpts struct {
 	// lifecycle, when set, enables the 003 media (pins, pinned uploads,
 	// Compose catalog) and builds the Compose fetcher.
 	lifecycle func(*data.ArtifactStore, *data.MediaPinRepo, *biz.EventRecorder) biz.ComposeFetchStarter
+	// cloud, when set, builds the cloud image fetcher (004).
+	cloud func(*data.ArtifactStore, *data.CloudImageRepo, *biz.EventRecorder) biz.CloudImageFetcher
 }
 
 func startFullServer(t *testing.T, env *testenv.Env, opts ...fullServerOpts) string {
@@ -84,9 +86,15 @@ func startFullServer(t *testing.T, env *testenv.Env, opts ...fullServerOpts) str
 		profiles.WithComposeCatalog(data.NewComposeMedia(artifactStore, pins))
 	}
 
+	cloudImages := data.NewCloudImageRepo(env.Data)
+	if o.cloud != nil {
+		artifactsUC.EnableCloudImages(o.cloud(artifactStore, cloudImages, events), cloudImages)
+		profiles.WithCloudImages(cloudImages)
+	}
+
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
-	profileSvc := service.NewProfileService(profiles, machines)
+	profileSvc := service.NewProfileService(profiles, machines).WithCloudImagePreview(cloudImages)
 	dhcpSvc := service.NewDhcpService(dhcpUC)
 	sessionSvc := service.NewSessionService(sessionsUC)
 	artifactSvc := service.NewArtifactService(artifactsUC, 1<<30)

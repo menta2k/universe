@@ -15,7 +15,16 @@ type OSFamily string
 const (
 	OSUbuntu  OSFamily = "ubuntu"
 	OSFlatcar OSFamily = "flatcar"
+	// OSUbuntuCloud is the Ubuntu minimal cloud image (004).
+	OSUbuntuCloud OSFamily = "ubuntu_cloud"
 )
+
+// VerifiesFirstBoot reports whether a successful install still has to be
+// confirmed by the installed system before the session completes.
+func (f OSFamily) VerifiesFirstBoot() bool { return f == OSFlatcar || f == OSUbuntuCloud }
+
+// HasDataDisk reports whether the family supports the second data disk.
+func (f OSFamily) HasDataDisk() bool { return f == OSFlatcar || f == OSUbuntuCloud }
 
 // FlatcarChannel is a Flatcar release channel.
 type FlatcarChannel string
@@ -42,6 +51,8 @@ func ParseOSFamily(s string) (OSFamily, error) {
 		return OSUbuntu, nil
 	case OSFlatcar:
 		return OSFlatcar, nil
+	case OSUbuntuCloud:
+		return OSUbuntuCloud, nil
 	}
 	return "", fmt.Errorf("unknown os family %q", s)
 }
@@ -68,6 +79,11 @@ func ValidateRelease(fam OSFamily, release string) error {
 			return nil
 		}
 		return errors.New("must be stable, beta or alpha")
+	case OSUbuntuCloud:
+		if UbuntuRelease(release) == ReleaseNoble {
+			return nil
+		}
+		return errors.New("must be noble")
 	}
 	return fmt.Errorf("unknown os family %q", fam)
 }

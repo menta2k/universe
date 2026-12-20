@@ -158,8 +158,14 @@ func (s *Server) handleIPXE(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "#!ipxe\nexit\n")
 		return
 	}
-	if dec.Profile.OSFamily == biz.OSFlatcar {
+	switch dec.Profile.OSFamily {
+	case biz.OSFlatcar:
 		s.handleFlatcarIPXE(w, r, dec, mac)
+		return
+	case biz.OSUbuntu, "":
+	default:
+		s.fail(w, r, "ipxe", dec.Session.ID, mac, http.StatusInternalServerError,
+			fmt.Errorf("unsupported os family %q", dec.Profile.OSFamily))
 		return
 	}
 
@@ -311,7 +317,7 @@ func (s *Server) handleUserData(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if payload.OSFamily == string(biz.OSFlatcar) {
+	if !payload.usesAutoinstall() {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -341,7 +347,7 @@ func (s *Server) handleMetaData(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if payload.OSFamily == string(biz.OSFlatcar) {
+	if !payload.usesAutoinstall() {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}

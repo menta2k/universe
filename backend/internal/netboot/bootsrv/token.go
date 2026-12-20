@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/valkey-io/valkey-go"
+
+	"github.com/menta2k/universe/backend/internal/biz"
 )
 
 // SeedPayload is the one-time credential bundle bound to a boot token.
@@ -134,4 +136,11 @@ func (s *TokenStore) Update(ctx context.Context, token string, p SeedPayload) er
 		return fmt.Errorf("update seed token: %w", err)
 	}
 	return nil
+}
+
+// usesAutoinstall reports whether the session boots the Ubuntu installer, the
+// only one that reads the /boot/seed documents. Tokens issued before OS
+// families existed carry none.
+func (p *SeedPayload) usesAutoinstall() bool {
+	return p.OSFamily == "" || p.OSFamily == string(biz.OSUbuntu)
 }

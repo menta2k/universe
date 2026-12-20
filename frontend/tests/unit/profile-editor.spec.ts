@@ -376,6 +376,9 @@ function flatcarProfile(): Profile {
     install_disk: '/dev/nvme0n1',
     firewall_allow: ['tcp/6443'],
     butane_extra: 'variant: flatcar',
+    cloud_image_version: '',
+    data_mount: '',
+    guest_agent: false,
     update_source: 'disabled',
     update_group: 'canary',
     reboot_strategy: 'off',
@@ -490,14 +493,14 @@ describe('components/ProfileEditor (flatcar)', () => {
       butaneExtra: 'variant: flatcar',
     })
     const buttons = byTestId('field-os-family')?.querySelectorAll('button') ?? []
-    expect(buttons.length).toBe(2)
+    expect(buttons.length).toBe(3)
     buttons.forEach((b) => expect(b.hasAttribute('disabled')).toBe(true))
   })
 
   it('keeps the OS selector enabled when creating', () => {
     wrapper = mountEditor()
     const buttons = byTestId('field-os-family')?.querySelectorAll('button') ?? []
-    expect(buttons.length).toBe(2)
+    expect(buttons.length).toBe(3)
     buttons.forEach((b) => expect(b.hasAttribute('disabled')).toBe(false))
   })
 

@@ -48,6 +48,7 @@ type app struct {
 	bootFiles  *bootfiles.Fetcher
 	flatcar    *bootfiles.FlatcarFetcher
 	compose    *bootfiles.ComposeFetcher
+	cloudImage *bootfiles.CloudImageFetcher
 
 	// NFS-root mode (low-memory netboot): loop-mount each release ISO under
 	// nfsDir/<release> and export nfsDir over NFSv3.
@@ -106,6 +107,11 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
+	cloudImages, cloudFetcher, err := wireCloudImages(ctx, cfg, d, artifactStore, artifacts, profiles, events, log)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	bootFileFetcher := bootfiles.New(artifactStore, bootFilesConfig(cfg), log)
 	sessionQuery := biz.NewSessionQueryUsecase(data.NewSessionQueryRepo(d))
 	sweeper := biz.NewSessionSweeper(sessionRepo, machineRepo,
@@ -135,7 +141,8 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	machineSvc := service.NewMachineService(machines)
 	profileSvc := service.NewProfileService(profiles, machines).
 		WithFlatcarPreview(artifactStore, cfg.Server.ExternalBootURL, cfg.Boot.VerifyURL).
-		WithLifecyclePreview(cfg.BootFiles.Flatcar.UpdateServerURL, composeMedia)
+		WithLifecyclePreview(cfg.BootFiles.Flatcar.UpdateServerURL, composeMedia).
+		WithCloudImagePreview(cloudImages)
 	artifactSvc := service.NewArtifactService(artifacts, cfg.Artifacts.MaxUploadBytes)
 	dhcpSvc := service.NewDhcpService(dhcpConfig)
 	sessionSvc := service.NewSessionService(sessionQuery)
@@ -184,7 +191,7 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		cfg: cfg, log: log,
 		httpSrv: httpSrv, grpcSrv: grpcSrv, tftpSrv: tftpSrv, bootSrv: bootSrv,
 		dhcpCtl: dhcpCtl, sweeper: sweeper, streamer: streamer, dhcpConfig: dhcpConfig,
-		bootFiles: bootFileFetcher, flatcar: flatcarFetcher, compose: composeFetcher,
+		bootFiles: bootFileFetcher, flatcar: flatcarFetcher, compose: composeFetcher, cloudImage: cloudFetcher,
 		nfsSrv: nfsSrv, artifacts: artifactStore, nfsDir: nfsDir,
 		nfsReleases: configuredReleases(cfg),
 	}, cleanup, nil

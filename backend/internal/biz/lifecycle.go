@@ -267,6 +267,13 @@ func (u *ProfileUsecase) checkLifecycle(ctx context.Context, in *ProfileInput, e
 			}
 		}
 	}
+	if in.OSFamily == OSUbuntuCloud && in.CloudImageVersion != "" && fields["cloud_image_version"] == "" {
+		msg, cerr := u.checkCloudImage(ctx, in.Release, in.CloudImageVersion)
+		if cerr != nil {
+			return cerr
+		}
+		setIf(fields, msg != "", "cloud_image_version", msg)
+	}
 	if len(fields) > 0 {
 		return &ValidationError{Fields: fields}
 	}
@@ -340,7 +347,7 @@ func checkMachineUpdate(current *Machine, up *MachineUpdate) (bool, error) {
 // checkDataDisk enforces FR-002 at provision time: a data-disk profile needs
 // the machine's data_disk, and it must not be the install disk.
 func checkDataDisk(p *Profile, m *Machine) error {
-	if p.OSFamily != OSFlatcar || !p.DataDiskEnabled {
+	if !p.OSFamily.HasDataDisk() || !p.DataDiskEnabled {
 		return nil
 	}
 	switch m.DataDisk {

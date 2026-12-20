@@ -160,7 +160,7 @@ func bootValkey() {
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "valkey/valkey:8.0",
 			ExposedPorts: []string{"6379/tcp"},
-			WaitingFor:   wait.ForListeningPort("6379/tcp").WithStartupTimeout(time.Minute),
+			WaitingFor:   valkeyReady(),
 		},
 	})
 	if err != nil {
@@ -202,7 +202,7 @@ func bootShared() {
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "valkey/valkey:8.0",
 			ExposedPorts: []string{"6379/tcp"},
-			WaitingFor:   wait.ForListeningPort("6379/tcp").WithStartupTimeout(time.Minute),
+			WaitingFor:   valkeyReady(),
 		},
 	})
 	if err != nil {
@@ -250,3 +250,12 @@ func (s *atomicSeq) next() int {
 
 // ensure strings import is used (host formatting helper kept for clarity).
 var _ = strings.TrimSpace
+
+// valkeyReady waits for the server's own message as well as the port: Docker's
+// port proxy accepts connections before Valkey does and then drops them (EOF).
+func valkeyReady() wait.Strategy {
+	return wait.ForAll(
+		wait.ForLog("Ready to accept connections"),
+		wait.ForListeningPort("6379/tcp"),
+	).WithDeadline(time.Minute)
+}

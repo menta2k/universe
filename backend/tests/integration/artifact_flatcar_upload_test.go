@@ -41,6 +41,7 @@ type uploadParts struct {
 	filename  string
 	content   []byte
 	signature []byte // nil = no signature part
+	sums      []byte // nil = no sums part
 }
 
 func postUpload(t *testing.T, base string, jar *cookieJar, p uploadParts) (int, string) {
@@ -55,6 +56,10 @@ func postUpload(t *testing.T, base string, jar *cookieJar, p uploadParts) (int, 
 	if p.signature != nil {
 		sw, _ := w.CreateFormFile("signature", p.filename+".sig")
 		_, _ = sw.Write(p.signature)
+	}
+	if p.sums != nil {
+		sw, _ := w.CreateFormFile("sums", "SHA256SUMS")
+		_, _ = sw.Write(p.sums)
 	}
 	_ = w.Close()
 	req, _ := http.NewRequest("POST", base+"/api/v1/artifacts", &buf)

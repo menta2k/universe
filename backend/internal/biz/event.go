@@ -31,6 +31,8 @@ const (
 	PhaseConfigChange     Phase = "config_change"
 	// PhaseMediaVerify records a Flatcar file signature check (fetch/upload).
 	PhaseMediaVerify Phase = "media_verify"
+	// PhaseMediaPrepare records the conversion of an Ubuntu cloud image (004).
+	PhaseMediaPrepare Phase = "media_prepare"
 	// PhaseVerifyReport records a Flatcar first-boot verification result.
 	PhaseVerifyReport Phase = "verify_report"
 	// PhaseDataWipeArmed records an operator arming a machine's one-shot
@@ -56,7 +58,7 @@ var validPhases = map[Phase]bool{
 	PhaseInstallReport: true, PhaseSessionCompleted: true, PhaseSessionFailed: true,
 	PhaseSessionStale: true, PhaseUnknownMachine: true, PhaseForeignDHCP: true,
 	PhaseConfigChange: true, PhaseMediaVerify: true, PhaseVerifyReport: true,
-	PhaseDataWipeArmed: true, PhaseDataWipeConsumed: true,
+	PhaseDataWipeArmed: true, PhaseDataWipeConsumed: true, PhaseMediaPrepare: true,
 }
 
 type actorCtxKey struct{}

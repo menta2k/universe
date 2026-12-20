@@ -1,3 +1,5 @@
+// Package bootfiles mirrors and verifies the files netbootd serves.
+//
 // Flatcar image signing key (embedded in flatcar_key.asc):
 //
 //	Flatcar Buildbot (Official Builds) <buildbot@flatcar-linux.org>
@@ -24,14 +26,43 @@ import (
 //go:embed flatcar_key.asc
 var flatcarSigningKey []byte
 
+// Ubuntu's keys for cloud images and for the package archive (004).
+var (
+	//go:embed ubuntu_cloudimage_key.asc
+	cloudImageKey []byte
+	//go:embed ubuntu_archive_key.asc
+	archiveKey []byte
+)
+
 // FlatcarKeyFingerprint is the pinned primary key of the embedded keyring.
 const FlatcarKeyFingerprint = "F88CFEDEFF29A5B4D9523864E25D9AED0593B34A"
+
+// Pinned primary keys of the embedded Ubuntu keyrings: "UEC Image Automatic
+// Signing Key" and "Ubuntu Archive Automatic Signing Key (2018)".
+const (
+	CloudImageKeyFingerprint = "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
+	ArchiveKeyFingerprint    = "F6ECB3762474EDA9D21B7022871920D1991BC93C"
+)
 
 // LoadKeyring returns the embedded Flatcar keyring, or the armored keyring at
 // overridePath when set. The embedded key is checked against the pinned
 // fingerprint so a corrupted embed fails loudly.
 func LoadKeyring(overridePath string) (openpgp.EntityList, error) {
-	raw := flatcarSigningKey
+	return loadKeyring(overridePath, flatcarSigningKey, FlatcarKeyFingerprint)
+}
+
+// LoadCloudImageKeyring is LoadKeyring for Ubuntu cloud images.
+func LoadCloudImageKeyring(overridePath string) (openpgp.EntityList, error) {
+	return loadKeyring(overridePath, cloudImageKey, CloudImageKeyFingerprint)
+}
+
+// LoadArchiveKeyring is LoadKeyring for the Ubuntu package archive.
+func LoadArchiveKeyring(overridePath string) (openpgp.EntityList, error) {
+	return loadKeyring(overridePath, archiveKey, ArchiveKeyFingerprint)
+}
+
+func loadKeyring(overridePath string, embedded []byte, fingerprint string) (openpgp.EntityList, error) {
+	raw := embedded
 	if overridePath != "" {
 		b, err := os.ReadFile(overridePath) // #nosec G304 -- operator-configured key path
 		if err != nil {
@@ -46,8 +77,8 @@ func LoadKeyring(overridePath string) (openpgp.EntityList, error) {
 	if len(kr) == 0 {
 		return nil, errors.New("signing key file contains no keys")
 	}
-	if overridePath == "" && PrimaryFingerprint(kr) != FlatcarKeyFingerprint {
-		return nil, errors.New("embedded Flatcar key fingerprint mismatch")
+	if overridePath == "" && PrimaryFingerprint(kr) != fingerprint {
+		return nil, errors.New("embedded signing key fingerprint mismatch")
 	}
 	return kr, nil
 }

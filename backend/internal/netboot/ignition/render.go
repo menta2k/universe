@@ -11,6 +11,7 @@ import (
 	"text/template"
 
 	"github.com/menta2k/universe/backend/internal/biz"
+	"github.com/menta2k/universe/backend/internal/netboot/shellkit"
 )
 
 const (
@@ -33,8 +34,7 @@ var (
 
 	//go:embed scripts/*.tmpl
 	scriptFS  embed.FS
-	scriptTpl = template.Must(template.New("").Funcs(template.FuncMap{"shq": shq}).
-			ParseFS(scriptFS, "scripts/*.tmpl"))
+	scriptTpl = template.Must(shellkit.Templates().ParseFS(scriptFS, "scripts/*.tmpl"))
 )
 
 // Input is everything needed to render a machine's Flatcar install config.
@@ -53,9 +53,6 @@ type Input struct {
 	UpdateServerURL string // configured internal update server; "" = none
 	ComposeSHA256   string // pinned hash of Profile.ComposeVersion's sysext
 }
-
-// shq single-quotes s for POSIX shells.
-func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (in Input) bootURL() string { return strings.TrimRight(in.BootURL, "/") }
 

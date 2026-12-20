@@ -25,6 +25,9 @@ type ArtifactUsecase struct {
 	events    *EventRecorder
 	fetcher   FlatcarFetchStarter
 	lifecycle *LifecycleMedia
+	// cloudFetcher and cloudImages are set by EnableCloudImages (004).
+	cloudFetcher CloudImageFetcher
+	cloudImages  CloudImageRepo
 }
 
 // EnableFlatcarUploads wires the signature verifier (and event recorder for

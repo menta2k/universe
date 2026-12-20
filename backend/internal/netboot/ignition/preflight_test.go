@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/menta2k/universe/backend/internal/biz"
+	"github.com/menta2k/universe/backend/internal/netboot/shellkit"
 )
 
 // preflightBlock renders install.sh for a data-disk profile and returns the
@@ -111,8 +112,8 @@ printf '%s' "$STUB_WIPEFS"; exit "${STUB_WIPEFS_RC:-0}"`)
 	case c.same:
 		data = install
 	}
-	harness := "set -euo pipefail\nREPORT_URL=http://boot/report/x\nDISK=" + shq(install) + "\n" +
-		preflightBlock(t, fs, c.wipe) + "\nDATA_DISK=" + shq(data) + "\npreflight_data_disk\necho CONTINUE\n"
+	harness := "set -euo pipefail\nREPORT_URL=http://boot/report/x\nDISK=" + shellkit.Quote(install) + "\n" +
+		preflightBlock(t, fs, c.wipe) + "\nDATA_DISK=" + shellkit.Quote(data) + "\npreflight_data_disk\necho CONTINUE\n"
 	cmd := exec.Command("bash", "-c", harness) // #nosec G204 -- test harness
 	cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"),
 		"STUB_WIPEFS="+c.sigs, "STUB_LSBLK="+c.lsblk, "CURL_LOG="+log,

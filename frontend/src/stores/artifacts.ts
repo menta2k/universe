@@ -13,6 +13,8 @@ import { computed, ref } from 'vue'
 import * as artifactsApi from '../api/artifacts'
 import type {
   ArtifactUploadInput,
+  CloudImage,
+  CloudImageFetchResult,
   ComposeFetchResult,
   FlatcarFetchResult,
   Transfer,
@@ -51,6 +53,8 @@ export const useArtifactsStore = defineStore('artifacts', () => {
   /** Mirrored Compose versions, newest first (loaded across all list pages). */
   const composeVersions = ref<readonly string[]>([])
   const updatePackages = ref<Readonly<Record<string, UpdatePackage>>>({})
+
+  const cloudImages = ref<readonly CloudImage[]>([])
 
   const transfers = ref<readonly Transfer[]>([])
   const transfersTotal = ref(0)
@@ -112,6 +116,8 @@ export const useArtifactsStore = defineStore('artifacts', () => {
   async function deleteArtifact(id: string): Promise<void> {
     await mutate(() => artifactsApi.deleteArtifact(id))
     await fetchArtifacts()
+    // The file is gone: a failed reload (kept in `error`) is not a failed delete.
+    if (cloudImages.value.length > 0) await loadCloudImages().catch(() => undefined)
   }
 
   async function fetchFlatcar(
@@ -133,6 +139,17 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     } finally {
       fetching.value = false
     }
+  }
+
+  async function loadCloudImages(): Promise<void> {
+    cloudImages.value = await mutate(() => artifactsApi.listCloudImages())
+  }
+
+  /** Start mirroring an Ubuntu cloud image ('' = newest) and show its state. */
+  async function fetchCloudImage(version: string): Promise<CloudImageFetchResult> {
+    const result = await artifactsApi.fetchCloudImage(version)
+    await loadCloudImages()
+    return result
   }
 
   async function deleteComposePin(version: string): Promise<void> {
@@ -162,9 +179,11 @@ export const useArtifactsStore = defineStore('artifacts', () => {
   const refreshSoon = debounce(() => void fetchArtifacts(), REFRESH_DELAY_MS)
 
   function onMediaEvent(event: ProvisioningEvent): void {
-    if (event.phase !== 'media_verify') return
+    if (event.phase !== 'media_verify' && event.phase !== 'media_prepare') return
     mediaEvents.value = [event, ...mediaEvents.value].slice(0, MAX_MEDIA_EVENTS)
     if (event.outcome === 'ok') refreshSoon()
+    // A failure is stored in `error`, which the page shows.
+    if (event.detail.kind === 'cloud_image') loadCloudImages().catch(() => undefined)
   }
 
   /** Follow `media_verify` events (Flatcar fetches and uploads) on the SSE stream. */
@@ -218,6 +237,7 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     artifactRows,
     composeVersions,
     updatePackages,
+    cloudImages,
     mediaEvents,
     transfers,
     transfersTotal,
@@ -230,6 +250,8 @@ export const useArtifactsStore = defineStore('artifacts', () => {
     fetchTransfers,
     fetchFlatcar,
     fetchCompose,
+    loadCloudImages,
+    fetchCloudImage,
     deleteComposePin,
     loadUpdatePackage,
     loadComposeVersions,

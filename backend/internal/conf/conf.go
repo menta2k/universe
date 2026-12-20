@@ -129,6 +129,26 @@ type BootFiles struct {
 	Flatcar FlatcarFiles `yaml:"flatcar"`
 	// Compose configures mirrored docker-compose sysext images (003).
 	Compose ComposeFiles `yaml:"compose"`
+	// CloudImage configures the Ubuntu minimal cloud image (004).
+	CloudImage CloudImageFiles `yaml:"cloud_image"`
+}
+
+// CloudImageFiles configures mirroring the Ubuntu minimal cloud image, the
+// packages added to it, and the live system that installs it.
+type CloudImageFiles struct {
+	// Enabled fetches all three at startup.
+	Enabled bool `yaml:"enabled"`
+	// BaseURL holds <release>/release-<version>/; https only, because the
+	// signed files do not name the version.
+	// Default: https://cloud-images.ubuntu.com/minimal/releases
+	BaseURL string `yaml:"base_url"`
+	// ArchiveURL is the Ubuntu package archive. Plain http is allowed: the
+	// signature chain protects the content.
+	// Default: https://archive.ubuntu.com/ubuntu
+	ArchiveURL string `yaml:"archive_url"`
+	// SigningKeyFile and ArchiveKeyFile override the embedded keys.
+	SigningKeyFile string `yaml:"signing_key_file"`
+	ArchiveKeyFile string `yaml:"archive_key_file"`
 }
 
 // ComposeFiles configures the docker-compose system-extension mirror (003).
@@ -293,6 +313,7 @@ func validate(c *Config) error {
 	errs = append(errs, validateBoot(c.Boot)...)
 	errs = append(errs, validateFlatcar(c.BootFiles.Flatcar)...)
 	errs = append(errs, validateLifecycle(c.BootFiles)...)
+	errs = append(errs, validateCloudImage(c.BootFiles.CloudImage)...)
 	if len(c.BootstrapOperator.Password) < minBootstrapPasswordLen {
 		errs = append(errs, fmt.Errorf(
 			"bootstrap_operator.password must be at least %d characters", minBootstrapPasswordLen))
@@ -361,6 +382,28 @@ func validateLifecycle(b BootFiles) []error {
 	if u := b.Compose.BaseURL; u != "" {
 		if p, err := url.Parse(u); err != nil || p.Scheme != "https" || p.Host == "" {
 			errs = append(errs, fmt.Errorf("boot_files.compose.base_url must be an https URL"))
+		}
+	}
+	return errs
+}
+
+// validateCloudImage checks the 004 mirror URLs and key overrides.
+func validateCloudImage(c CloudImageFiles) []error {
+	var errs []error
+	if c.BaseURL != "" {
+		if p, err := url.Parse(c.BaseURL); err != nil || p.Scheme != "https" || p.Host == "" {
+			errs = append(errs, errors.New("boot_files.cloud_image.base_url must be an https URL"))
+		}
+	}
+	if c.ArchiveURL != "" {
+		p, err := url.Parse(c.ArchiveURL)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+			errs = append(errs, errors.New("boot_files.cloud_image.archive_url must be an http(s) URL"))
+		}
+	}
+	for field, f := range map[string]string{"signing_key_file": c.SigningKeyFile, "archive_key_file": c.ArchiveKeyFile} {
+		if f != "" && !filepath.IsAbs(f) {
+			errs = append(errs, fmt.Errorf("boot_files.cloud_image.%s must be an absolute path", field))
 		}
 	}
 	return errs

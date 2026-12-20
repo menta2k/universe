@@ -56,7 +56,7 @@ export interface InstallNetwork {
 export type UbuntuRelease = 'jammy' | 'noble'
 
 /** Operating system a profile installs (002-flatcar). Immutable after create. */
-export type OSFamily = 'ubuntu' | 'flatcar'
+export type OSFamily = 'ubuntu' | 'flatcar' | 'ubuntu_cloud'
 
 /** Flatcar release channel. */
 export type FlatcarChannel = 'stable' | 'beta' | 'alpha'
@@ -114,6 +114,11 @@ export interface Profile {
   /** Pinned Compose version (x.y.z); '' = no Compose. */
   readonly compose_version: string
   readonly compose_stacks: readonly string[]
+  /** Ubuntu cloud image (004): pinned image; '' = newest ready. */
+  readonly cloud_image_version: string
+  /** Ubuntu cloud image: folder of the data disk; '' = /data. */
+  readonly data_mount: string
+  readonly guest_agent: boolean
   readonly keyboard_layout: string
   readonly keyboard_variant: string
   readonly locale: string
@@ -181,6 +186,10 @@ export type ArtifactKind =
   | 'flatcar_update'
   /** docker-compose sysext image, hash-pinned (003). */
   | 'compose_sysext'
+  /** Disk of an Ubuntu cloud image (004). */
+  | 'cloud_image'
+  /** Packages added to a cloud image: firewall and guest agent (004). */
+  | 'support_packages'
 
 export interface BootArtifact {
   readonly id: string
@@ -228,6 +237,7 @@ export type EventPhase =
   | 'seed_served'
   | 'install_report'
   | 'media_verify'
+  | 'media_prepare'
   | 'verify_report'
   | 'session_completed'
   | 'session_failed'

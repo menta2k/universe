@@ -104,19 +104,48 @@ export interface FlatcarProfileInput extends ProfileInputBase, FlatcarLifecycleI
   readonly butane_extra: string
 }
 
-export type ProfileInput = UbuntuProfileInput | FlatcarProfileInput
+/** Settings of an Ubuntu cloud image profile (004). */
+export interface CloudImageSettings {
+  /** Pinned "YYYYMMDD[.N]"; empty means the newest ready image. */
+  readonly cloud_image_version: string
+  readonly install_disk: string
+  readonly firewall_allow: readonly string[]
+  readonly guest_agent: boolean
+  readonly data_disk_enabled: boolean
+  /** Empty means /data. */
+  readonly data_mount: string
+  readonly timezone: string
+  readonly packages: readonly string[]
+  /** First-boot commands. */
+  readonly late_commands: readonly string[]
+}
+
+/** Ubuntu cloud image create/update payload. */
+export interface CloudImageProfileInput extends ProfileInputBase, CloudImageSettings {
+  readonly os_family: 'ubuntu_cloud'
+  readonly release: 'noble'
+}
+
+export type ProfileInput = UbuntuProfileInput | FlatcarProfileInput | CloudImageProfileInput
 
 export interface ProfilePreview {
   /** Autoinstall YAML (Ubuntu) or pretty-printed Ignition JSON (Flatcar). */
   readonly user_data: string
   readonly cmdline: string
   readonly warnings: readonly string[]
+  /** Ubuntu cloud image only; empty for the other types. */
+  readonly network_config: string
+  readonly meta_data: string
+  readonly install_script: string
 }
 
 interface WireProfilePreview {
   readonly user_data?: string
   readonly cmdline?: string
   readonly warnings?: readonly string[]
+  readonly network_config?: string
+  readonly meta_data?: string
+  readonly install_script?: string
 }
 
 /** Wire shape: JSON-string layout/config, protojson may stringify int64 fields. */
@@ -140,6 +169,9 @@ interface WireProfile {
   readonly data_fs?: string
   readonly compose_version?: string
   readonly compose_stacks?: readonly string[]
+  readonly cloud_image_version?: string
+  readonly data_mount?: string
+  readonly guest_agent?: boolean
   readonly keyboard_layout?: string
   readonly keyboard_variant?: string
   readonly locale?: string
@@ -194,9 +226,9 @@ function normalizeUbuntuRelease(value: string | undefined): UbuntuRelease | '' {
   return value === 'jammy' || value === 'noble' ? value : ''
 }
 
-/** Old profiles predate os_family: anything that isn't "flatcar" is Ubuntu. */
+/** Old profiles predate os_family: anything unknown is Ubuntu. */
 function normalizeOSFamily(value: string | undefined): OSFamily {
-  return value === 'flatcar' ? 'flatcar' : 'ubuntu'
+  return value === 'flatcar' || value === 'ubuntu_cloud' ? value : 'ubuntu'
 }
 
 function normalizeRelease(wire: WireProfile, family: OSFamily): ProfileRelease {
@@ -209,7 +241,7 @@ function normalizeUpdateSource(value: string | undefined): UpdateSource {
   return value === 'internal' || value === 'public' || value === 'disabled' ? value : ''
 }
 
-/** Flatcar lifecycle fields (003), with the server defaults filled in. */
+/** Flatcar lifecycle (003) and cloud image (004) fields, with the server defaults filled in. */
 function normalizeLifecycle(wire: WireProfile) {
   return {
     update_source: normalizeUpdateSource(wire.update_source),
@@ -221,6 +253,9 @@ function normalizeLifecycle(wire: WireProfile) {
     data_fs: (wire.data_fs === 'xfs' ? 'xfs' : 'ext4') as DataFS,
     compose_version: wire.compose_version ?? '',
     compose_stacks: wire.compose_stacks ?? [],
+    cloud_image_version: wire.cloud_image_version ?? '',
+    data_mount: wire.data_mount ?? '',
+    guest_agent: wire.guest_agent ?? false,
   }
 }
 
@@ -322,5 +357,8 @@ export async function previewProfile(id: string, machineId?: string): Promise<Pr
     user_data: data.user_data ?? '',
     cmdline: data.cmdline ?? '',
     warnings: data.warnings ?? [],
+    network_config: data.network_config ?? '',
+    meta_data: data.meta_data ?? '',
+    install_script: data.install_script ?? '',
   }
 }

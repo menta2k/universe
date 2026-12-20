@@ -27,6 +27,7 @@ const profileCols = `p.id, p.name, p.version, p.os_family, p.release, p.flatcar_
 	p.locale, p.timezone, p.install_username, p.install_password_hash, p.default_dns,
 	p.update_source, p.update_group, p.reboot_strategy, p.window_start, p.window_length,
 	p.data_disk_enabled, p.data_fs, p.compose_version, p.compose_stacks,
+	p.cloud_image_version, p.data_mount, p.guest_agent,
 	p.created_at, p.updated_at,
 	(SELECT count(*) FROM machines m WHERE m.profile_id = p.id)`
 
@@ -40,6 +41,7 @@ func scanProfile(row pgx.Row) (*biz.Profile, error) {
 		&p.Locale, &p.Timezone, &p.InstallUsername, &p.InstallPasswordHash, &p.DefaultDNS,
 		&p.UpdateSource, &p.UpdateGroup, &p.RebootStrategy, &p.WindowStart, &p.WindowLength,
 		&p.DataDiskEnabled, &p.DataFS, &p.ComposeVersion, &p.ComposeStacks,
+		&p.CloudImageVersion, &p.DataMount, &p.GuestAgent,
 		&p.CreatedAt, &p.UpdatedAt, &p.AssignedMachines)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
@@ -105,9 +107,10 @@ func (r *ProfileRepo) Create(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		   keyboard_layout, keyboard_variant, locale, timezone, install_username, install_password_hash,
 		   default_dns, os_family, flatcar_version, install_disk, firewall_allow, butane_extra,
 		   update_source, update_group, reboot_strategy, window_start, window_length,
-		   data_disk_enabled, data_fs, compose_version, compose_stacks)
+		   data_disk_enabled, data_fs, compose_version, compose_stacks,
+		   cloud_image_version, data_mount, guest_agent)
 		 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7,''), $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		   $17::os_family, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+		   $17::os_family, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
 		 RETURNING `+profileColsSelf,
 		p.Name, releaseOfProfile(p), storage, network, orEmptySlice(p.Packages),
 		p.SSHAuthorizedKeys, p.UserDataTemplate, orEmptySlice(p.LateCommands),
@@ -116,7 +119,8 @@ func (r *ProfileRepo) Create(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		p.InstallUsername, p.InstallPasswordHash, orEmptySlice(p.DefaultDNS),
 		string(familyOf(p)), p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra,
 		string(p.UpdateSource), p.UpdateGroup, rebootOf(p), p.WindowStart, p.WindowLength,
-		p.DataDiskEnabled, dataFSOf(p), p.ComposeVersion, orEmptySlice(p.ComposeStacks)))
+		p.DataDiskEnabled, dataFSOf(p), p.ComposeVersion, orEmptySlice(p.ComposeStacks),
+		p.CloudImageVersion, p.DataMount, p.GuestAgent))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"profiles_name_key": "profile name already in use",
@@ -158,7 +162,8 @@ func (r *ProfileRepo) Update(ctx context.Context, p *biz.Profile) (*biz.Profile,
 		   flatcar_version = $18, install_disk = $19, firewall_allow = $20, butane_extra = $21,
 		   update_source = $22, update_group = $23, reboot_strategy = $24, window_start = $25,
 		   window_length = $26, data_disk_enabled = $27, data_fs = $28, compose_version = $29,
-		   compose_stacks = $30, updated_at = now()
+		   compose_stacks = $30, cloud_image_version = $31, data_mount = $32,
+		   guest_agent = $33, updated_at = now()
 		 WHERE id = $1 RETURNING `+profileColsSelf, profileUpdateArgs(p, storage, network)...))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
@@ -170,7 +175,7 @@ func (r *ProfileRepo) Update(ctx context.Context, p *biz.Profile) (*biz.Profile,
 	return updated, nil
 }
 
-// profileUpdateArgs are Update's $1..$30, in column order.
+// profileUpdateArgs are Update's $1..$33, in column order.
 func profileUpdateArgs(p *biz.Profile, storage, network []byte) []any {
 	return []any{
 		p.ID, p.Version, releaseOfProfile(p), storage, network,
@@ -182,6 +187,7 @@ func profileUpdateArgs(p *biz.Profile, storage, network []byte) []any {
 		p.FlatcarVersion, p.InstallDisk, orEmptySlice(p.FirewallAllow), p.ButaneExtra,
 		string(p.UpdateSource), p.UpdateGroup, rebootOf(p), p.WindowStart, p.WindowLength,
 		p.DataDiskEnabled, dataFSOf(p), p.ComposeVersion, orEmptySlice(p.ComposeStacks),
+		p.CloudImageVersion, p.DataMount, p.GuestAgent,
 	}
 }
 
@@ -209,6 +215,7 @@ const profileColsSelf = `id, name, version, os_family, release, flatcar_version,
 	locale, timezone, install_username, install_password_hash, default_dns,
 	update_source, update_group, reboot_strategy, window_start, window_length,
 	data_disk_enabled, data_fs, compose_version, compose_stacks,
+	cloud_image_version, data_mount, guest_agent,
 	created_at, updated_at, 0::bigint`
 
 // familyOf defaults an unset family to Ubuntu (legacy callers).

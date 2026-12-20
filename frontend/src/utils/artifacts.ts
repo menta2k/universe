@@ -19,6 +19,7 @@ export interface ArtifactRow extends BootArtifact {
 export const SHARED_GROUP = 'Shared files'
 export const FLATCAR_UPDATES_GROUP = 'Flatcar updates'
 export const COMPOSE_GROUP = 'Compose'
+export const CLOUD_IMAGE_GROUP = 'Ubuntu cloud image'
 
 export const KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
   kernel: 'Kernel',
@@ -29,6 +30,8 @@ export const KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
   signature: 'Signature',
   flatcar_update: 'Update payload',
   compose_sysext: 'Compose sysext',
+  cloud_image: 'Cloud image',
+  support_packages: 'Support packages',
 }
 
 export const KIND_COLORS: Readonly<Record<ArtifactKind, string>> = {
@@ -40,6 +43,8 @@ export const KIND_COLORS: Readonly<Record<ArtifactKind, string>> = {
   signature: 'blue-grey',
   flatcar_update: 'cyan',
   compose_sysext: 'purple',
+  cloud_image: 'deep-purple',
+  support_packages: 'brown',
 }
 
 export function artifactGroup(artifact: BootArtifact): string {
@@ -49,6 +54,7 @@ export function artifactGroup(artifact: BootArtifact): string {
     const version = artifact.version ? ` · ${artifact.version}` : ''
     return `Flatcar · ${artifact.release || 'unknown'}${version}`
   }
+  if (artifact.os_family === 'ubuntu_cloud') return CLOUD_IMAGE_GROUP
   if (artifact.os_family === 'ubuntu') return `Ubuntu · ${artifact.release || 'unknown'}`
   return SHARED_GROUP
 }
@@ -57,8 +63,9 @@ function groupRank(artifact: BootArtifact): number {
   if (artifact.kind === 'flatcar_update') return 1
   if (artifact.kind === 'compose_sysext') return 2
   if (artifact.os_family === 'flatcar') return 0
-  if (artifact.os_family === 'ubuntu') return 3
-  return 4
+  if (artifact.os_family === 'ubuntu_cloud') return 3
+  if (artifact.os_family === 'ubuntu') return 4
+  return 5
 }
 
 /** Compare dotted numeric versions, newest first. */
@@ -144,7 +151,7 @@ export function describeLastFetch(result: FlatcarFetchResult | ComposeFetchResul
   return `${subject}: ${FETCH_STATE_TEXT[result.state]}`
 }
 
-/** One-line summary of a `media_verify` event for the progress list. */
+/** One-line summary of a `media_verify` or `media_prepare` event for the progress list. */
 export function describeMediaVerify(event: ProvisioningEvent): string {
   const detail = event.detail
   const text = (key: string): string => (typeof detail[key] === 'string' ? detail[key] : '')
@@ -152,7 +159,8 @@ export function describeMediaVerify(event: ProvisioningEvent): string {
   const file = text('file') || KIND_LABELS[kind] || 'file'
   const version = text('version')
   const subject = version ? `${file} (${version})` : file
-  if (event.outcome === 'ok') return `${subject}: verified`
+  if (event.outcome === 'ok')
+    return `${subject}: ${event.phase === 'media_prepare' ? 'ready to install' : 'verified'}`
   const reason = text('error') || text('reason') || 'verification failed'
   return `${subject}: ${reason}`
 }

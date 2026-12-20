@@ -6,7 +6,7 @@
  * store owns all API access; this page wires the upload/replace dialog, the
  * "Fetch Flatcar" and "Fetch Compose" dialogs with their live `media_verify`
  * progress (SSE), the expandable Nebraska package values of each update
- * payload, delete confirmations for files and Compose pins (surfacing 409
+ * payload, the state of the Ubuntu cloud images (004), delete confirmations for files and Compose pins (surfacing 409
  * "referenced by a profile" conflicts), and the transfer filter.
  */
 import { storeToRefs } from 'pinia'
@@ -17,6 +17,7 @@ import { ApiError } from '../api/http'
 import type { ArtifactKind, BootArtifact } from '../api/types'
 import ArtifactUploadDialog from '../components/ArtifactUploadDialog.vue'
 import type { ArtifactDialogMode, ArtifactFormValues } from '../components/ArtifactUploadDialog.vue'
+import CloudImageCard from '../components/CloudImageCard.vue'
 import ComposeFetchDialog from '../components/ComposeFetchDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import FlatcarFetchDialog from '../components/FlatcarFetchDialog.vue'
@@ -270,6 +271,7 @@ watch(error, (message) => {
           </v-btn>
         </v-toolbar>
 
+        <CloudImageCard />
         <MediaVerifyProgress :events="mediaEvents" :last-fetch="lastFetch" />
 
         <v-data-table-server
@@ -344,7 +346,11 @@ watch(error, (message) => {
               @click="pinTarget = item"
             />
             <v-btn
-              v-if="item.os_family !== 'flatcar' && !PINNED_KINDS.includes(item.kind)"
+              v-if="
+                item.os_family !== 'flatcar' &&
+                item.os_family !== 'ubuntu_cloud' &&
+                !PINNED_KINDS.includes(item.kind)
+              "
               icon="mdi-swap-horizontal"
               size="small"
               title="Replace"

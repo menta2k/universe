@@ -8,8 +8,20 @@
  * rejects them (002-flatcar admin-api.md). The Flatcar lifecycle fields
  * (003: updates, data disk, Compose) live in `lifecycle` (utils/lifecycle).
  */
-import type { FlatcarProfileInput, ProfileInput, UbuntuProfileInput } from '../api/profiles'
+import type {
+  CloudImageProfileInput,
+  FlatcarProfileInput,
+  ProfileInput,
+  UbuntuProfileInput,
+} from '../api/profiles'
 import type { FlatcarChannel, OSFamily, Profile, StorageMode, UbuntuRelease } from '../api/types'
+import {
+  buildCloudImagePayload,
+  cloudImageFromProfile,
+  emptyCloudImageForm,
+  validateCloudImageForm,
+  type CloudImageFormState,
+} from './cloudImage'
 import {
   DEFAULT_INSTALL_DISK,
   emptyFlatcarForm,
@@ -59,6 +71,7 @@ export interface ProfileFormState {
   userDataTemplate: string
   flatcar: FlatcarFormState
   lifecycle: LifecycleFormState
+  cloudImage: CloudImageFormState
 }
 
 const SSH_KEY_RE = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-ssh-\S+)\s+\S+/
@@ -88,6 +101,7 @@ export function emptyForm(): ProfileFormState {
     userDataTemplate: '',
     flatcar: emptyFlatcarForm(),
     lifecycle: emptyLifecycleForm(),
+    cloudImage: emptyCloudImageForm(),
   }
 }
 
@@ -112,7 +126,7 @@ function flatcarFromProfile(profile: Profile): FlatcarFormState {
 
 export function fromProfile(profile: Profile): ProfileFormState {
   const base = emptyForm()
-  const family: OSFamily = profile.os_family === 'flatcar' ? 'flatcar' : 'ubuntu'
+  const family: OSFamily = profile.os_family || 'ubuntu'
   const ubuntuRelease =
     family === 'ubuntu' ? ((profile.release as UbuntuRelease) ?? profile.ubuntu_release) : ''
   return {
@@ -135,6 +149,7 @@ export function fromProfile(profile: Profile): ProfileFormState {
     ...networkFromConfig(profile.network_config),
     flatcar: family === 'flatcar' ? flatcarFromProfile(profile) : base.flatcar,
     lifecycle: family === 'flatcar' ? lifecycleFromProfile(profile) : base.lifecycle,
+    cloudImage: family === 'ubuntu_cloud' ? cloudImageFromProfile(profile) : base.cloudImage,
   }
 }
 
@@ -156,6 +171,10 @@ function validateAccess(form: ProfileFormState, errors: Record<string, string>):
     if (keys.length === 0)
       errors.ssh_authorized_keys =
         'Flatcar requires at least one SSH key (a password is not enough)'
+  } else if (form.osFamily === 'ubuntu_cloud') {
+    if (keys.length === 0)
+      errors.ssh_authorized_keys =
+        'At least one SSH key is required (a password only works on the console)'
   } else if (keys.length === 0 && !hasEffectivePassword) {
     errors.ssh_authorized_keys = 'Provide at least one SSH key or a login password'
   }
@@ -185,10 +204,12 @@ export function validateProfileForm(form: ProfileFormState): Record<string, stri
   const errors: Record<string, string> = {}
   if (!form.name.trim()) errors.name = 'Name is required'
   validateAccess(form, errors)
-  if (form.kernelCmdlineExtra.includes('\n'))
+  if (form.osFamily !== 'ubuntu_cloud' && form.kernelCmdlineExtra.includes('\n'))
     errors.kernel_cmdline_extra = 'Kernel cmdline must not contain newlines'
   if (form.osFamily === 'flatcar')
     Object.assign(errors, validateFlatcarForm(form.flatcar), validateLifecycleForm(form.lifecycle))
+  else if (form.osFamily === 'ubuntu_cloud')
+    Object.assign(errors, validateCloudImageForm(form.cloudImage))
   else validateUbuntu(form, errors)
   return errors
 }
@@ -258,9 +279,20 @@ function flatcarPayload(form: ProfileFormState): FlatcarProfileInput {
   }
 }
 
+function cloudImagePayload(form: ProfileFormState): CloudImageProfileInput {
+  return {
+    ...sharedPayload(form),
+    kernel_cmdline_extra: '', // not offered: the image has its own boot loader
+    os_family: 'ubuntu_cloud',
+    release: 'noble',
+    ...buildCloudImagePayload(form.cloudImage),
+  }
+}
+
 /** Build the create/update payload for the form's OS family. */
 export function buildProfilePayload(form: ProfileFormState): ProfileInput {
-  return form.osFamily === 'flatcar' ? flatcarPayload(form) : ubuntuPayload(form)
+  if (form.osFamily === 'flatcar') return flatcarPayload(form)
+  return form.osFamily === 'ubuntu_cloud' ? cloudImagePayload(form) : ubuntuPayload(form)
 }
 
 /**

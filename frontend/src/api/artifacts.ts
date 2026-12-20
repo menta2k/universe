@@ -145,7 +145,12 @@ function normalizeRelease(value: string | undefined): UbuntuRelease | null {
 
 /** Legacy rows predate os_family: a row with an Ubuntu release is Ubuntu. */
 function normalizeOSFamily(wire: WireArtifact): OSFamily | '' {
-  if (wire.os_family === 'flatcar' || wire.os_family === 'ubuntu') return wire.os_family
+  if (
+    wire.os_family === 'flatcar' ||
+    wire.os_family === 'ubuntu_cloud' ||
+    wire.os_family === 'ubuntu'
+  )
+    return wire.os_family
   return normalizeRelease(wire.ubuntu_release) ? 'ubuntu' : ''
 }
 
@@ -276,6 +281,60 @@ export async function fetchFlatcar(
 
 function normalizeFetchState(state: string | undefined): FlatcarFetchState {
   return state === 'already_present' || state === 'in_progress' ? state : 'accepted'
+}
+
+export type CloudImageState = 'downloading' | 'verifying' | 'preparing' | 'ready' | 'failed'
+
+/** One version of the Ubuntu cloud image on the server (004). */
+export interface CloudImage {
+  readonly version: string
+  readonly state: CloudImageState
+  readonly error: string
+  readonly size_bytes: number
+  readonly disk_bytes: number
+  readonly source: string
+  readonly in_use: boolean
+  readonly updated_at: string
+}
+
+type WireCloudImage = Partial<Omit<CloudImage, 'size_bytes' | 'disk_bytes'>> & {
+  readonly size_bytes?: number | string
+  readonly disk_bytes?: number | string
+}
+
+export interface CloudImageFetchResult {
+  readonly version: string
+  readonly state: FlatcarFetchState
+}
+
+/** The server's Ubuntu cloud images, newest first. */
+export async function listCloudImages(): Promise<readonly CloudImage[]> {
+  const data = await request<{ readonly images?: readonly WireCloudImage[] }>(
+    `${BASE}/cloud-images`,
+  )
+  return (data.images ?? []).map((image) => ({
+    version: image.version ?? '',
+    state: image.state ?? 'failed',
+    error: image.error ?? '',
+    size_bytes: Number(image.size_bytes ?? 0),
+    disk_bytes: Number(image.disk_bytes ?? 0),
+    source: image.source ?? '',
+    in_use: image.in_use ?? false,
+    updated_at: image.updated_at ?? '',
+  }))
+}
+
+/**
+ * Ask the server to mirror an Ubuntu cloud image (empty = the newest).
+ * Progress arrives as `media_verify` and `media_prepare` events.
+ */
+export async function fetchCloudImage(version = ''): Promise<CloudImageFetchResult> {
+  const trimmed = version.trim()
+  const data = await request<WireFetchReply>(`${BASE}/cloud-image:fetch`, {
+    method: 'POST',
+    body: trimmed ? { version: trimmed } : {},
+  })
+  return { version: data.version ?? trimmed, state: normalizeFetchState(data.state) }
 }
 
 interface WireComposeFetchReply {

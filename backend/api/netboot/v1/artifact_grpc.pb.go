@@ -22,9 +22,11 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	ArtifactService_ListArtifacts_FullMethodName    = "/netboot.v1.ArtifactService/ListArtifacts"
 	ArtifactService_ListTransfers_FullMethodName    = "/netboot.v1.ArtifactService/ListTransfers"
+	ArtifactService_ListCloudImages_FullMethodName  = "/netboot.v1.ArtifactService/ListCloudImages"
 	ArtifactService_GetArtifact_FullMethodName      = "/netboot.v1.ArtifactService/GetArtifact"
 	ArtifactService_DeleteArtifact_FullMethodName   = "/netboot.v1.ArtifactService/DeleteArtifact"
 	ArtifactService_FetchFlatcar_FullMethodName     = "/netboot.v1.ArtifactService/FetchFlatcar"
+	ArtifactService_FetchCloudImage_FullMethodName  = "/netboot.v1.ArtifactService/FetchCloudImage"
 	ArtifactService_FetchCompose_FullMethodName     = "/netboot.v1.ArtifactService/FetchCompose"
 	ArtifactService_DeleteComposePin_FullMethodName = "/netboot.v1.ArtifactService/DeleteComposePin"
 	ArtifactService_GetUpdatePackage_FullMethodName = "/netboot.v1.ArtifactService/GetUpdatePackage"
@@ -41,12 +43,20 @@ type ArtifactServiceClient interface {
 	ListArtifacts(ctx context.Context, in *PageRequest, opts ...grpc.CallOption) (*ListArtifactsReply, error)
 	// Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(ctx context.Context, in *ListTransfersRequest, opts ...grpc.CallOption) (*ListTransfersReply, error)
+	// ListCloudImages returns the Ubuntu cloud images and their progress (004).
+	// Also a literal path, so before /{id}.
+	ListCloudImages(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ListCloudImagesReply, error)
 	GetArtifact(ctx context.Context, in *GetArtifactRequest, opts ...grpc.CallOption) (*BootArtifact, error)
 	DeleteArtifact(ctx context.Context, in *GetArtifactRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	// FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(ctx context.Context, in *FetchFlatcarRequest, opts ...grpc.CallOption) (*FetchFlatcarReply, error)
+	// FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+	// packages added to it (004). The signature is checked before the reply;
+	// the rest runs in the background and reports media_verify and
+	// media_prepare events.
+	FetchCloudImage(ctx context.Context, in *FetchCloudImageRequest, opts ...grpc.CallOption) (*FetchCloudImageReply, error)
 	// FetchCompose mirrors a docker-compose sysext image, verifies it against
 	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
 	// FetchFlatcar; progress arrives as media_verify events.
@@ -87,6 +97,16 @@ func (c *artifactServiceClient) ListTransfers(ctx context.Context, in *ListTrans
 	return out, nil
 }
 
+func (c *artifactServiceClient) ListCloudImages(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ListCloudImagesReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCloudImagesReply)
+	err := c.cc.Invoke(ctx, ArtifactService_ListCloudImages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *artifactServiceClient) GetArtifact(ctx context.Context, in *GetArtifactRequest, opts ...grpc.CallOption) (*BootArtifact, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BootArtifact)
@@ -111,6 +131,16 @@ func (c *artifactServiceClient) FetchFlatcar(ctx context.Context, in *FetchFlatc
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FetchFlatcarReply)
 	err := c.cc.Invoke(ctx, ArtifactService_FetchFlatcar_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *artifactServiceClient) FetchCloudImage(ctx context.Context, in *FetchCloudImageRequest, opts ...grpc.CallOption) (*FetchCloudImageReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FetchCloudImageReply)
+	err := c.cc.Invoke(ctx, ArtifactService_FetchCloudImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -158,12 +188,20 @@ type ArtifactServiceServer interface {
 	ListArtifacts(context.Context, *PageRequest) (*ListArtifactsReply, error)
 	// Literal-path route before /{id} so "transfers" is not parsed as an id.
 	ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersReply, error)
+	// ListCloudImages returns the Ubuntu cloud images and their progress (004).
+	// Also a literal path, so before /{id}.
+	ListCloudImages(context.Context, *emptypb.Empty) (*ListCloudImagesReply, error)
 	GetArtifact(context.Context, *GetArtifactRequest) (*BootArtifact, error)
 	DeleteArtifact(context.Context, *GetArtifactRequest) (*emptypb.Empty, error)
 	// FetchFlatcar resolves a Flatcar channel/version and downloads + verifies
 	// its boot files in the background (002-flatcar US3). Progress is reported
 	// as media_verify events on the SSE stream.
 	FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error)
+	// FetchCloudImage mirrors an Ubuntu minimal cloud image and refreshes the
+	// packages added to it (004). The signature is checked before the reply;
+	// the rest runs in the background and reports media_verify and
+	// media_prepare events.
+	FetchCloudImage(context.Context, *FetchCloudImageRequest) (*FetchCloudImageReply, error)
 	// FetchCompose mirrors a docker-compose sysext image, verifies it against
 	// the upstream SHA256SUMS and pins its hash (003). Asynchronous, like
 	// FetchFlatcar; progress arrives as media_verify events.
@@ -190,6 +228,9 @@ func (UnimplementedArtifactServiceServer) ListArtifacts(context.Context, *PageRe
 func (UnimplementedArtifactServiceServer) ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListTransfers not implemented")
 }
+func (UnimplementedArtifactServiceServer) ListCloudImages(context.Context, *emptypb.Empty) (*ListCloudImagesReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListCloudImages not implemented")
+}
 func (UnimplementedArtifactServiceServer) GetArtifact(context.Context, *GetArtifactRequest) (*BootArtifact, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetArtifact not implemented")
 }
@@ -198,6 +239,9 @@ func (UnimplementedArtifactServiceServer) DeleteArtifact(context.Context, *GetAr
 }
 func (UnimplementedArtifactServiceServer) FetchFlatcar(context.Context, *FetchFlatcarRequest) (*FetchFlatcarReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FetchFlatcar not implemented")
+}
+func (UnimplementedArtifactServiceServer) FetchCloudImage(context.Context, *FetchCloudImageRequest) (*FetchCloudImageReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FetchCloudImage not implemented")
 }
 func (UnimplementedArtifactServiceServer) FetchCompose(context.Context, *FetchComposeRequest) (*FetchComposeReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FetchCompose not implemented")
@@ -265,6 +309,24 @@ func _ArtifactService_ListTransfers_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ArtifactService_ListCloudImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(emptypb.Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).ListCloudImages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_ListCloudImages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).ListCloudImages(ctx, req.(*emptypb.Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ArtifactService_GetArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetArtifactRequest)
 	if err := dec(in); err != nil {
@@ -315,6 +377,24 @@ func _ArtifactService_FetchFlatcar_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ArtifactServiceServer).FetchFlatcar(ctx, req.(*FetchFlatcarRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ArtifactService_FetchCloudImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FetchCloudImageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ArtifactServiceServer).FetchCloudImage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ArtifactService_FetchCloudImage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ArtifactServiceServer).FetchCloudImage(ctx, req.(*FetchCloudImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -389,6 +469,10 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ArtifactService_ListTransfers_Handler,
 		},
 		{
+			MethodName: "ListCloudImages",
+			Handler:    _ArtifactService_ListCloudImages_Handler,
+		},
+		{
 			MethodName: "GetArtifact",
 			Handler:    _ArtifactService_GetArtifact_Handler,
 		},
@@ -399,6 +483,10 @@ var ArtifactService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchFlatcar",
 			Handler:    _ArtifactService_FetchFlatcar_Handler,
+		},
+		{
+			MethodName: "FetchCloudImage",
+			Handler:    _ArtifactService_FetchCloudImage_Handler,
 		},
 		{
 			MethodName: "FetchCompose",

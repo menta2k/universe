@@ -146,12 +146,22 @@ func (s *ArtifactService) UploadHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = file.Close() }()
 
+	if biz.ArtifactKind(r.FormValue("kind")) == biz.ArtifactCloudImage {
+		s.uploadCloudImage(w, r, file)
+		return
+	}
 	if isPinnedKind(r.FormValue("kind")) {
 		s.uploadPinned(w, r, file)
 		return
 	}
-	if r.FormValue("os_family") == string(biz.OSFlatcar) {
+	switch biz.OSFamily(r.FormValue("os_family")) {
+	case biz.OSFlatcar:
 		s.uploadFlatcar(w, r, file)
+		return
+	case biz.OSUbuntu, "":
+	default:
+		server.ErrorEncoder(w, r, server.ErrValidation("unsupported upload",
+			map[string]string{"os_family": "must be ubuntu or flatcar"}))
 		return
 	}
 
@@ -183,7 +193,7 @@ func (s *ArtifactService) uploadFlatcar(w http.ResponseWriter, r *http.Request, 
 	if op, ok := server.OperatorFromContext(r.Context()); ok {
 		in.UploadedBy = op.ID
 	}
-	sig, err := readSignaturePart(r)
+	sig, err := readSmallPart(r, "signature")
 	if err != nil {
 		server.ErrorEncoder(w, r, server.ErrSignatureInvalid(err.Error()))
 		return
@@ -199,22 +209,22 @@ func (s *ArtifactService) uploadFlatcar(w http.ResponseWriter, r *http.Request, 
 // maxSignatureBytes bounds the signature part (real ones are < 1 KiB).
 const maxSignatureBytes = 1 << 20
 
-// readSignaturePart returns the "signature" part, or nil when absent.
-func readSignaturePart(r *http.Request) ([]byte, error) {
-	f, _, err := r.FormFile("signature")
+// readSmallPart returns a file part such as "signature", or nil when absent.
+func readSmallPart(r *http.Request, name string) ([]byte, error) {
+	f, _, err := r.FormFile(name)
 	if errors.Is(err, http.ErrMissingFile) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read signature part: %w", err)
+		return nil, fmt.Errorf("read %s part: %w", name, err)
 	}
 	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, maxSignatureBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read signature part: %w", err)
+		return nil, fmt.Errorf("read %s part: %w", name, err)
 	}
 	if len(b) > maxSignatureBytes {
-		return nil, errors.New("signature part is too large")
+		return nil, fmt.Errorf("%s part is too large", name)
 	}
 	return b, nil
 }

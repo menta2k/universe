@@ -168,11 +168,15 @@ func (s *ArtifactStore) GetByReleaseKind(ctx context.Context, release biz.Ubuntu
 // GetByKey finds the newest artifact of kind for an Ubuntu release, or for a
 // Flatcar version regardless of the channel it was fetched under.
 func (s *ArtifactStore) GetByKey(ctx context.Context, key biz.ArtifactKey, kind biz.ArtifactKind) (*biz.Artifact, error) {
-	if key.OSFamily == biz.OSFlatcar {
+	switch key.OSFamily {
+	case biz.OSUbuntu, "":
+	case biz.OSFlatcar:
 		return scanArtifact(s.data.Pool.QueryRow(ctx,
 			`SELECT `+artifactCols+` FROM boot_artifacts
 			 WHERE os_family = 'flatcar' AND version = $1 AND kind = $2::artifact_kind
 			 ORDER BY updated_at DESC LIMIT 1`, key.Version, string(kind)))
+	default:
+		return nil, biz.ErrEntityNotFound
 	}
 	return scanArtifact(s.data.Pool.QueryRow(ctx,
 		`SELECT `+artifactCols+` FROM boot_artifacts
@@ -254,11 +258,19 @@ func (s *ArtifactStore) Delete(ctx context.Context, id string) error {
 // ReferencedBy reports whether a profile needs the artifact's set, which
 // blocks deleting it (FR-019). Ubuntu: any profile on the release. Flatcar:
 // a profile pinning the version, or an unpinned profile whose channel's
-// newest complete version is this one.
-func (s *ArtifactStore) ReferencedBy(ctx context.Context, key biz.ArtifactKey, _ biz.ArtifactKind) (bool, error) {
+// newest complete version is this one, or cloud images being installed with
+// it. Cloud images: see cloudFileReferenced.
+func (s *ArtifactStore) ReferencedBy(ctx context.Context, key biz.ArtifactKey, kind biz.ArtifactKind) (bool, error) {
 	var exists bool
 	var err error
-	if key.OSFamily != biz.OSFlatcar {
+	switch key.OSFamily {
+	case biz.OSUbuntuCloud:
+		return s.cloudFileReferenced(ctx, key, kind)
+	case biz.OSFlatcar:
+		if used, err := s.liveSystemReferenced(ctx, key.Version); err != nil || used {
+			return used, err
+		}
+	case biz.OSUbuntu, "":
 		err = s.data.Pool.QueryRow(ctx,
 			`SELECT EXISTS(SELECT 1 FROM profiles WHERE os_family = 'ubuntu' AND release = $1)`,
 			key.Release).Scan(&exists)
@@ -266,6 +278,8 @@ func (s *ArtifactStore) ReferencedBy(ctx context.Context, key biz.ArtifactKey, _
 			return false, fmt.Errorf("check profile references: %w", err)
 		}
 		return exists, nil
+	default:
+		return false, fmt.Errorf("check profile references: unknown os family %q", key.OSFamily)
 	}
 	if err = s.data.Pool.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM profiles WHERE os_family = 'flatcar' AND flatcar_version = $1)`,

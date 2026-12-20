@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Create / edit profile dialog. An OS family toggle (Ubuntu or Flatcar,
- * fixed once the profile exists) picks the family-specific sections:
+ * Create / edit profile dialog. An OS family toggle (Ubuntu, Flatcar or the
+ * Ubuntu cloud image with CloudImageFields; fixed once the profile exists) picks the family-specific sections:
  * UbuntuFields (release, system settings, disk, network, packages) or
  * FlatcarFields (channel, version, install disk, firewall, Butane) plus
  * FlatcarLifecycleFields (data disk, updates & maintenance, Compose; fed the
@@ -24,6 +24,7 @@ import {
   validateProfileForm,
   type ProfileFormState,
 } from '../utils/profileForm'
+import CloudImageFields from './CloudImageFields.vue'
 import FlatcarFields from './FlatcarFields.vue'
 import FlatcarLifecycleFields from './FlatcarLifecycleFields.vue'
 import UbuntuFields from './UbuntuFields.vue'
@@ -58,7 +59,30 @@ const OS_OPTIONS: readonly { title: string; subtitle: string; icon: string; valu
     icon: 'mdi-docker',
     value: 'flatcar',
   },
+  {
+    title: 'Ubuntu cloud image (VM)',
+    subtitle: 'Minimal, for virtual machines',
+    icon: 'mdi-cloud-outline',
+    value: 'ubuntu_cloud',
+  },
 ]
+
+const FAMILY_SECTIONS: Readonly<Record<OSFamily, { title: string; icon: string }>> = {
+  ubuntu: { title: 'Ubuntu', icon: 'mdi-ubuntu' },
+  flatcar: { title: 'Flatcar', icon: 'mdi-docker' },
+  ubuntu_cloud: { title: 'Ubuntu cloud image', icon: 'mdi-cloud-outline' },
+}
+
+const ACCESS_HINTS: Readonly<Record<OSFamily, string>> = {
+  ubuntu:
+    'Grant access with an SSH key, a login password, or both. SSH itself stays key-only — the password is for console/local login.',
+  flatcar:
+    'Flatcar needs at least one SSH key. A password is optional and only for console login — SSH stays key-only.',
+  ubuntu_cloud:
+    'At least one SSH key is needed. A password is optional and only for the Proxmox console — SSH stays key-only.',
+}
+
+const CLOUD_FIELDS = ['cloud_image_version', 'install_disk', 'data_mount', 'timezone'] as const
 
 const FLATCAR_FIELDS = ['release', 'flatcar_version', 'install_disk', 'butane_extra'] as const
 const LIFECYCLE_FIELDS = [
@@ -78,6 +102,8 @@ const showPassword = ref(false)
 
 const title = computed(() => (props.mode === 'edit' ? 'Edit profile' : 'New profile'))
 const isFlatcar = computed(() => form.value.osFamily === 'flatcar')
+const isCloudImage = computed(() => form.value.osFamily === 'ubuntu_cloud')
+const keyRequired = computed(() => isFlatcar.value || isCloudImage.value)
 
 const localErrors = computed<Readonly<Record<string, string>>>(() =>
   validateProfileForm(form.value),
@@ -109,6 +135,14 @@ const flatcarErrors = computed<Readonly<Record<string, readonly string[]>>>(() =
     firewall_allow: listErrors('firewall_allow', form.value.flatcar.firewallAllow),
   }
   for (const field of FLATCAR_FIELDS) errors[field] = fieldErrors(field)
+  return errors
+})
+
+const cloudImageErrors = computed<Readonly<Record<string, readonly string[]>>>(() => {
+  const errors: Record<string, readonly string[]> = {
+    firewall_allow: listErrors('firewall_allow', form.value.cloudImage.firewallAllow),
+  }
+  for (const field of CLOUD_FIELDS) errors[field] = fieldErrors(field)
   return errors
 })
 
@@ -249,8 +283,8 @@ defineExpose({ form, submit, localErrors })
 
           <!-- OS-specific sections -->
           <div class="section-label mt-6">
-            <v-icon :icon="isFlatcar ? 'mdi-docker' : 'mdi-ubuntu'" size="18" />
-            <span>{{ isFlatcar ? 'Flatcar' : 'Ubuntu' }}</span>
+            <v-icon :icon="FAMILY_SECTIONS[form.osFamily].icon" size="18" />
+            <span>{{ FAMILY_SECTIONS[form.osFamily].title }}</span>
           </div>
           <FlatcarFields v-if="isFlatcar" v-model="form.flatcar" :errors="flatcarErrors" />
           <FlatcarLifecycleFields
@@ -260,7 +294,16 @@ defineExpose({ form, submit, localErrors })
             :compose-versions="composeVersions ?? []"
             :errors="lifecycleErrors"
           />
-          <UbuntuFields v-else v-model:form="form" :field-errors="fieldErrors" />
+          <CloudImageFields
+            v-if="isCloudImage"
+            v-model="form.cloudImage"
+            :errors="cloudImageErrors"
+          />
+          <UbuntuFields
+            v-if="!isFlatcar && !isCloudImage"
+            v-model:form="form"
+            :field-errors="fieldErrors"
+          />
 
           <!-- Access (shared) -->
           <div class="section-label mt-6">
@@ -271,11 +314,7 @@ defineExpose({ form, submit, localErrors })
             class="mb-3"
             density="compact"
             icon="mdi-shield-key-outline"
-            :text="
-              isFlatcar
-                ? 'Flatcar needs at least one SSH key. A password is optional and only for console login — SSH stays key-only.'
-                : 'Grant access with an SSH key, a login password, or both. SSH itself stays key-only — the password is for console/local login.'
-            "
+            :text="ACCESS_HINTS[form.osFamily]"
             type="info"
             variant="tonal"
           />
@@ -323,7 +362,7 @@ defineExpose({ form, submit, localErrors })
             label="Remove the stored password"
           />
           <div class="text-caption text-medium-emphasis mt-2 mb-1" data-testid="ssh-keys-label">
-            SSH authorized keys<span v-if="isFlatcar" class="text-error"> * (required)</span>
+            SSH authorized keys<span v-if="keyRequired" class="text-error"> * (required)</span>
           </div>
           <div
             v-for="(_, index) in form.sshKeys"
@@ -388,7 +427,13 @@ defineExpose({ form, submit, localErrors })
           />
 
           <!-- Advanced (collapsed) -->
-          <v-expansion-panels v-model="advancedOpen" class="mt-6" multiple variant="accordion">
+          <v-expansion-panels
+            v-if="!isCloudImage"
+            v-model="advancedOpen"
+            class="mt-6"
+            multiple
+            variant="accordion"
+          >
             <v-expansion-panel elevation="0">
               <v-expansion-panel-title>
                 <v-icon class="mr-2" icon="mdi-cog-outline" size="18" />
