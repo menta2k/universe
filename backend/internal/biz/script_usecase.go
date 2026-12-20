@@ -149,16 +149,120 @@ func (u *ScriptUsecase) PendingForHost(ctx context.Context, machineID string) ([
 	return out, nil
 }
 
-// errNotImplemented marks a host-channel method whose body lands in US1.
-var errNotImplemented = errors.New("not implemented")
+// ErrScriptDenied marks a host request that is not authorized (not assigned,
+// or the resolved version is draft/withdrawn). The caller answers 404.
+var ErrScriptDenied = errors.New("script delivery denied")
 
-// FetchScript returns the verified bytes (and their content hash) of a version
-// the host is authorized for. Implemented in US1 (T018/T019).
-func (u *ScriptUsecase) FetchScript(ctx context.Context, machineID, name string, version int) ([]byte, string, error) {
-	return nil, "", errNotImplemented
+// authorizingAssignment finds the non-revoked assignment that authorizes this
+// host to run (scriptID, version), or (nil, nil) if none does.
+func (u *ScriptUsecase) authorizingAssignment(ctx context.Context, machineID, scriptID string, version int, s *Script) (*Assignment, error) {
+	active, err := u.assignments.ListActiveForHost(ctx, machineID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range active {
+		if a.ScriptID != scriptID {
+			continue
+		}
+		resolved := a.PinnedVersion
+		if a.VersionMode == VersionCurrent {
+			resolved = s.CurrentVersion
+		}
+		if resolved == version {
+			return a, nil
+		}
+	}
+	return nil, nil
 }
 
-// ReportResult records one run reported by a host. Implemented in US1 (T020).
+// FetchScript authorizes the host for (name, version), records that the run is
+// in flight, and returns the verified bytes with their content hash. A request
+// the host is not authorized for is denied (and, when an assignment exists,
+// recorded as a denied execution — FR-016).
+func (u *ScriptUsecase) FetchScript(ctx context.Context, machineID, name string, version int) ([]byte, string, error) {
+	s, err := u.scripts.GetScriptByName(ctx, name)
+	if err != nil {
+		if errors.Is(err, ErrEntityNotFound) {
+			return nil, "", ErrScriptDenied
+		}
+		return nil, "", err
+	}
+	a, err := u.authorizingAssignment(ctx, machineID, s.ID, version, s)
+	if err != nil {
+		return nil, "", err
+	}
+	if a == nil {
+		return nil, "", ErrScriptDenied
+	}
+	v, err := u.scripts.GetVersion(ctx, s.ID, version)
+	if err != nil {
+		if errors.Is(err, ErrEntityNotFound) {
+			return nil, "", ErrScriptDenied
+		}
+		return nil, "", err
+	}
+	if !v.State.Deliverable() {
+		// Assigned, but the version is draft/withdrawn: record a denial.
+		u.recordDenied(ctx, a, machineID, s, v)
+		return nil, "", ErrScriptDenied
+	}
+	body, err := u.blobs.GetScript(ctx, v.ContentHash)
+	if err != nil {
+		return nil, "", fmt.Errorf("load script bytes: %w", err)
+	}
+	// Mark the run in flight so a host that fetches but never reports is swept
+	// to timed_out, and a re-fetch does not double-run.
+	now := time.Now()
+	if _, err := u.executions.RecordExecution(ctx, &Execution{
+		AssignmentID: a.ID, MachineID: machineID, ScriptID: s.ID, ScriptName: s.Name,
+		Version: v.Version, ContentHash: v.ContentHash, Outcome: ExecRunning, StartedAt: &now,
+	}); err != nil {
+		return nil, "", fmt.Errorf("mark run in flight: %w", err)
+	}
+	return body, v.ContentHash, nil
+}
+
+// recordDenied records a terminal denied execution (best effort).
+func (u *ScriptUsecase) recordDenied(ctx context.Context, a *Assignment, machineID string, s *Script, v *ScriptVersion) {
+	now := time.Now()
+	if _, err := u.executions.RecordExecution(ctx, &Execution{
+		AssignmentID: a.ID, MachineID: machineID, ScriptID: s.ID, ScriptName: s.Name,
+		Version: v.Version, ContentHash: v.ContentHash, Outcome: ExecDenied,
+		StartedAt: &now, FinishedAt: &now, ReportedAt: &now,
+	}); err != nil {
+		u.log.Warn("record denied execution failed", "assignment", a.ID, "machine", machineID, "err", err)
+	}
+}
+
+// ReportResult records one run reported by a host. The host may only report
+// for an assignment that currently targets it; the reported outcome is
+// normalized (a succeeded claim needs exit 0; integrity_failed stays terminal).
 func (u *ScriptUsecase) ReportResult(ctx context.Context, machineID string, r RunResult) (*Execution, error) {
-	return nil, errNotImplemented
+	a, err := u.assignments.GetAssignment(ctx, r.AssignmentID)
+	if err != nil {
+		return nil, err
+	}
+	s, err := u.scripts.GetScript(ctx, a.ScriptID)
+	if err != nil {
+		return nil, err
+	}
+	authorized, err := u.authorizingAssignment(ctx, machineID, a.ScriptID, r.Version, s)
+	if err != nil {
+		return nil, err
+	}
+	if authorized == nil || authorized.ID != a.ID {
+		return nil, ErrScriptDenied
+	}
+	outcome := NormalizeReportedOutcome(r.Outcome, r.ExitStatus)
+	excerpt := r.OutputExcerpt
+	if len(excerpt) > maxOutputExcerpt {
+		excerpt = excerpt[len(excerpt)-maxOutputExcerpt:]
+	}
+	now := time.Now()
+	return u.executions.RecordExecution(ctx, &Execution{
+		AssignmentID: a.ID, MachineID: machineID, ScriptID: a.ScriptID, ScriptName: s.Name,
+		Version: r.Version, ContentHash: r.ContentHash, Outcome: outcome,
+		ExitStatus: r.ExitStatus, OutputExcerpt: excerpt,
+		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, ReportedAt: &now,
+	})
 }
