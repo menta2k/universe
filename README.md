@@ -116,5 +116,8 @@ docs/       operations guide
 
 See [`docs/operations.md`](docs/operations.md) for day-2 operation: enabling
 DHCP, handling foreign-server conflicts, and tuning event retention.
+[`docs/install-proxmox.md`](docs/install-proxmox.md) installs netbootd and
+Nebraska on a new, minimal Proxmox VM, without Docker, by script
+([`deploy/proxmox/`](deploy/proxmox/)) or step by step.
 [`docs/nebraska.md`](docs/nebraska.md) sets up Flatcar OS updates from your own
 Nebraska update server (Docker).

@@ -1,6 +1,7 @@
 # Operations Guide
 
-Day-2 operation of the Netboot Manager.
+Day-2 operation of the Netboot Manager. To install it on a new VM, see
+[`install-proxmox.md`](install-proxmox.md).
 
 ## Enabling the DHCP service
 

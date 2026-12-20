@@ -9,7 +9,8 @@ maintenance window.
 It is written for **Nebraska 4.x** (tested with 4.0.3). If netbootd does not
 run in Docker (the nfpm package, or another host), use the standalone recipe
 in [`deploy/nebraska/`](../deploy/nebraska/README.md) and follow steps 2, 5,
-7 and later here.
+7 and later here. To install everything on a new VM without Docker, see
+[`install-proxmox.md`](install-proxmox.md).
 
 ## How it fits together
 
