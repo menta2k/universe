@@ -143,9 +143,10 @@ ask_settings() {
 		ask SYSTEM_GB "System disk in GB (at least 10):" 20 '[1-9][0-9]{1,4}'
 		ask DATA_GB "Boot-file disk in GB (at least 20; about 3.5 per Ubuntu release,\n1.6 per Flatcar version):" 100 '[2-9][0-9]|[1-9][0-9]{2,4}'
 		ask UBUNTU_RELEASES "Ubuntu releases to offer (noble, jammy or noble,jammy):" noble '(noble|jammy|noble,jammy|jammy,noble)'
+		ask CLOUD_IMAGE "Also mirror the Ubuntu cloud image for the fast, VM-only\ninstall type? (1 = yes, 0 = no):" 0 '0|1'
 	else
 		: "${VMID:=$(pvesh get /cluster/nextid)}" "${VM_NAME:=universe}" "${VM_USER:=ops}" "${CORES:=4}"
-		: "${MEMORY:=4096}" "${SYSTEM_GB:=20}" "${DATA_GB:=100}" "${UBUNTU_RELEASES:=noble}"
+		: "${MEMORY:=4096}" "${SYSTEM_GB:=20}" "${DATA_GB:=100}" "${UBUNTU_RELEASES:=noble}" "${CLOUD_IMAGE:=0}"
 	fi
 }
 
@@ -185,7 +186,7 @@ summary() {
 		Production:   ${PROD_NETS:-same as provisioning}
 		Admins:       $ADMIN_NETS
 		Login:        $VM_USER, keys from $SSH_KEY_FILE
-		Ubuntu:       $UBUNTU_RELEASES
+		Ubuntu:       $UBUNTU_RELEASES$([[ ${CLOUD_IMAGE:-0} == 1 ]] && echo " + cloud image")
 	EOF
 }
 
@@ -241,6 +242,7 @@ write_snippet() { # write_snippet <file>
 		PROD_NETS=$PROD_NETS
 		ADMIN_NETS=$ADMIN_NETS
 		UBUNTU_RELEASES=$UBUNTU_RELEASES
+		CLOUD_IMAGE=$CLOUD_IMAGE
 	EOF
 	cat >"$WORK/universe-install.service" <<-'EOF'
 		[Unit]

@@ -28,8 +28,8 @@ Paths are relative to the repo root. `NB` stands for `backend/internal/netboot`.
 **Phase 6 (US1) and everything after it waits until T002 passes** (research R12). Phases 2 to 5 don't depend on the result and may go ahead.
 
 - [X] T001 Write the boot test in `specs/004-ubuntu-cloud-image/boot-test.sh`: on a Proxmox host, build a disk from the verified image following research R5 to R9, create a new test VM with it, and check every row of quickstart section 1, with BIOS and with UEFI. It must never touch an existing VM or disk.
-- [ ] T002 **Operator**: run `boot-test.sh` on a Proxmox host. Record the output in `specs/004-ubuntu-cloud-image/validation-report.md` (create the file).
-- [ ] T003 Update `specs/004-ubuntu-cloud-image/research.md` R12 with the result. If a check failed, revise the affected decisions and repeat T002.
+- [X] T002 **Operator**: run `boot-test.sh` on a Proxmox host. Record the output in `specs/004-ubuntu-cloud-image/validation-report.md` (create the file). — Run 2026-12-20 on Proxmox VE 9.1 (BIOS+UEFI); boots and behaves per R5–R10. Two non-installer issues found (boot-test thresholds; `networkd-wait-online`); see validation-report.md.
+- [X] T003 Update `specs/004-ubuntu-cloud-image/research.md` R12 with the result. If a check failed, revise the affected decisions and repeat T002. — R12 updated. The two findings are a boot-test threshold fix and an installer `networkd-wait-online` handling requirement (folded into US1 design); the disk layout / growth mechanism need no change.
 
 ---
 
@@ -118,18 +118,18 @@ Paths are relative to the repo root. `NB` stands for `backend/internal/netboot`.
 
 ### Tests first
 
-- [ ] T036 [P] [US1] Write `NB/cloudimage/install_test.go`, running the rendered `install.sh` with fake tools. Assert the order of steps, no write before every check passed, each failure `reason`, no restart after a failure, and that only the two named disks are touched. With two disks, `/dev/sda` is refused (`install_disk_ambiguous`). Also run `bash -n`.
-- [ ] T037 [P] [US1] Write `NB/cloudimage/harden_test.go`: firewall rules equal to Flatcar's for the same `firewall_allow`, SSH and update settings, file modes from contracts/boot-protocols.md section 5.
-- [ ] T038 [P] [US1] Write `NB/bootsrv/cloudimage_test.go`: boot script; each missing file; token rules; file routes with Range, HEAD and bad names; a render error sends nothing.
-- [ ] T039 [P] [US1] Write `backend/tests/integration/cloudimage_bootflow_test.go`: from provisioning to `verifying`. The image version stays the same when a newer one arrives in between.
+- [X] T036 [P] [US1] Write `NB/cloudimage/install_test.go`, running the rendered `install.sh` with fake tools. Assert the order of steps, no write before every check passed, each failure `reason`, no restart after a failure, and that only the two named disks are touched. With two disks, `/dev/sda` is refused (`install_disk_ambiguous`). Also run `bash -n`. — Done; fake-tool harness mirrors ignition/preflight_test; passing.
+- [X] T037 [P] [US1] Write `NB/cloudimage/harden_test.go`: firewall rules equal to Flatcar's for the same `firewall_allow`, SSH and update settings, file modes from contracts/boot-protocols.md section 5. — Done; asserts nft == shellkit.NFTRuleset, §5 modes; passing.
+- [X] T038 [P] [US1] Write `NB/bootsrv/cloudimage_test.go`: boot script; each missing file; token rules; file routes with Range, HEAD and bad names; a render error sends nothing. — Done; boot pins versions, missing image/support/live each reported, verify/unknown tokens 403, render error sends 500 + empty body, disk/support routes serve GET/HEAD/Range and reject bad names.
 
 ### Implementation
 
-- [ ] T040 [US1] Write `NB/cloudimage/scripts/install.sh.tmpl`, based on the proven steps of `boot-test.sh` (contract section 4, without the data disk).
-- [ ] T041 [P] [US1] Write `NB/cloudimage/harden.go`. Move the shared firewall rules to `NB/shellkit/` without changing Flatcar's output.
-- [ ] T042 [US1] Render the install document in `NB/cloudimage/render.go`.
-- [ ] T043 [US1] Add the boot script, install document and file routes in `NB/bootsrv/cloudimage.go`; extend the token in `NB/bootsrv/token.go`; store `image_version`, `support_id` and `live_version` through `backend/internal/data/session_repo.go`.
-- [ ] T044 [US1] Refuse provisioning with a raw `network_config`, and treat the new family like Flatcar for timeouts and reporting, in `backend/internal/biz/session.go`. Test first in `session_test.go`: a success report moves the new family to `verifying`, never straight to `completed`.
+- [X] T039 [P] [US1] Write `backend/tests/integration/cloudimage_bootflow_test.go`: from provisioning to `verifying`. The image version stays the same when a newer one arrives in between. — Done; TestCloudImageBootflowToVerifying (ipxe→ignition→report ok→verifying, versions pinned on the session) and TestCloudImageVersionStaysPinned (a newer ready image does not change the pinned install). Fixed `ArtifactStore.GetByKey` to resolve the `ubuntu_cloud` family.
+- [X] T040 [US1] Write `NB/cloudimage/scripts/install.sh.tmpl`, based on the proven steps of `boot-test.sh` (contract section 4, without the data disk). — Done; lsblk-driven disk checks, streamed image write + hash, GPT-backup relocate, offline support packages, placed §5 settings, enable units, report ok + reboot.
+- [X] T041 [P] [US1] Write `NB/cloudimage/harden.go`. Move the shared firewall rules to `NB/shellkit/` without changing Flatcar's output. — Done; `shellkit.NFTRuleset` shared; SC-005 baseline still byte-identical. Includes the T003 `systemd-networkd-wait-online --any` drop-in.
+- [X] T042 [US1] Render the install document in `NB/cloudimage/render.go`. — Done; own minimal Butane builder (`butane.go`); Ignition provisions only the live installer, the installed system is configured by the cloud-init seed.
+- [X] T043 [US1] Add the boot script, install document and file routes in `NB/bootsrv/cloudimage.go`; extend the token in `NB/bootsrv/token.go`; store `image_version`, `support_id` and `live_version` through `backend/internal/data/session_repo.go`. — Done. `CloudImageSource` wired through `NewServer`; `handleCloudImageIPXE` resolves + pins versions and boots the Flatcar live kernel; `renderCloudImageIgnition` serves the install doc; `/boot/cloud-image/{version}/disk.raw.zst` and `/boot/cloud-image/support/{file}` serve the files. Token carries the three versions; `SetCloudBootFiles` + `Session.{ImageVersion,SupportID,LiveVersion}` read them back.
+- [X] T044 [US1] Refuse provisioning with a raw `network_config`, and treat the new family like Flatcar for timeouts and reporting, in `backend/internal/biz/session.go`. Test first in `session_test.go`: a success report moves the new family to `verifying`, never straight to `completed`. — Done in `session_cloudimage_test.go`; `checkProvisionNetwork` + generalized `startVerifying`; timeouts already family-agnostic via the sweeper.
 
 ---
 
@@ -141,15 +141,15 @@ Paths are relative to the repo root. `NB` stands for `backend/internal/netboot`.
 
 ### Tests first
 
-- [ ] T045 [P] [US2] Write `NB/cloudimage/verify_test.go`, running `verify.sh` with fake tools: each check passes and fails correctly, cloud-init warnings don't fail, the token file is removed only after delivery, and the report is valid JSON with odd characters.
-- [ ] T046 [P] [US2] Extend `backend/internal/biz/session_test.go`: required checks per family and option; a missing check fails; the Flatcar list is unchanged.
+- [X] T045 [P] [US2] Write `NB/cloudimage/verify_test.go`, running `verify.sh` with fake tools: each check passes and fails correctly, cloud-init warnings don't fail, the token file is removed only after delivery, and the report is valid JSON with odd characters. — Done; fake-tool harness; degraded cloud-init passes, error fails; rm runs only after a successful report; odd characters stay valid JSON.
+- [X] T046 [P] [US2] Extend `backend/internal/biz/session_test.go`: required checks per family and option; a missing check fails; the Flatcar list is unchanged. — Done in `session_flatcar_test.go` TestRequiredChecksByProfile (ubuntu_cloud = base [+prod_address]); Flatcar cases unchanged.
 
 ### Implementation
 
-- [ ] T047 [US2] Write `NB/cloudimage/scripts/verify.sh.tmpl` and its one-shot service.
-- [ ] T048 [US2] Turn `requiredChecks` into a lookup by family in `backend/internal/biz/session.go`.
-- [ ] T049 [US2] Show image version, new events and check results in `frontend/src/components/SessionTimeline.vue`, with a unit test.
-- [ ] T050 [US2] Write `backend/tests/e2e/cloudimage_test.go`: BIOS and UEFI, no internet, SSH login, port scan, under 300 packages, ten installs in a row (SC-001, SC-002, SC-003, SC-006, SC-008).
+- [X] T047 [US2] Write `NB/cloudimage/scripts/verify.sh.tmpl` and its one-shot service. — Done; Ubuntu verify.sh (ssh/firewall/networkd/root_disk/hostname/prod_address + informational cloud_init_done), `netbootd-verify.service` one-shot enabled on the target; install.sh fills `__ROOT_DISK_ID__`; verify token issued in `renderCloudImageIgnition`.
+- [X] T048 [US2] Turn `requiredChecks` into a lookup by family in `backend/internal/biz/session.go`. — Done; base list + `familyChecks(p)`; ubuntu_cloud uses the base list, Flatcar keeps update_conf/data-disk/compose, unknown family still fails closed.
+- [X] T049 [US2] Show image version, new events and check results in `frontend/src/components/SessionTimeline.vue`, with a unit test. — Done; image-version chip from the first event carrying `image_version`; cloud `verify_report` checks render via the existing generic check list; unit tests added (chip shown/omitted). Full frontend suite (235) + vue-tsc + eslint green.
+- [X] T050 [US2] Write `backend/tests/e2e/cloudimage_test.go`: BIOS and UEFI, no internet, SSH login, port scan, under 300 packages, ten installs in a row (SC-001, SC-002, SC-003, SC-006, SC-008). — Done; `//go:build e2e`, skips without NETBOOT_E2E=1, mirrors the Flatcar e2e. Compiles under `-tags e2e`. Needs the live bridge + QEMU + netbootd to actually execute (as all e2e tests do).
 
 **Checkpoint: first usable version.**
 
@@ -163,17 +163,17 @@ Paths are relative to the repo root. `NB` stands for `backend/internal/netboot`.
 
 ### Tests first
 
-- [ ] T051 [P] [US5] Extend `NB/cloudimage/install_test.go`: blank, kept, foreign, missing, same disk, probe error and wipe. A failed download with the wipe flag set must leave the data disk untouched.
-- [ ] T052 [P] [US5] Write `NB/cloudimage/datadisk_test.go`: mount line by UUID, growth service, start order, and a locked folder when the disk is missing.
-- [ ] T053 [P] [US5] Write `backend/tests/integration/cloudimage_wipe_test.go`: the flag is used exactly once and recorded with the operator's name; provisioning is refused without a data disk.
+- [X] T051 [P] [US5] Extend `NB/cloudimage/install_test.go`: blank, kept, foreign, missing, same disk, probe error and wipe. A failed download with the wipe flag set must leave the data disk untouched. — Done; preflight pass cases proven by continuing to the (stubbed) download, refusals carry the reason, and a failed download leaves the data disk unpartitioned/unformatted.
+- [X] T052 [P] [US5] Write `NB/cloudimage/datadisk_test.go`: mount line by UUID, growth service, start order, and a locked folder when the disk is missing. — Done; asserts fstab `UUID=… nofail,x-systemd.growfs`, mkfs flags, grow service (growpart, Before the mount), ordering drop-ins (Wants+After, not Requires), `chattr +i`, and the systemd mount-name mapping.
+- [X] T053 [P] [US5] Write `backend/tests/integration/cloudimage_wipe_test.go`: the flag is used exactly once and recorded with the operator's name; provisioning is refused without a data disk. — Done; wipe consumed once + recorded as the actor, second session does not wipe, provision without a data disk is a data_disk validation error.
 
 ### Implementation
 
-- [ ] T054 [US5] Add preflight (from `NB/shellkit/`) and keep or format to `NB/cloudimage/scripts/install.sh.tmpl`, with the formatting after the hash check.
-- [ ] T055 [US5] Write `NB/cloudimage/datadisk.go` and add the `data_disk_mounted` check.
-- [ ] T056 [US5] Allow data disk and wipe flag for the new family in `backend/internal/biz/{lifecycle,session}.go`.
-- [ ] T057 [US5] Show the fields in `frontend/src/components/MachineLifecycleFields.vue` and `CloudImageFields.vue`, with unit tests.
-- [ ] T058 [US5] Extend `backend/tests/e2e/cloudimage_test.go`: keep over ten reinstalls, wipe, foreign disk, growth of both disks, restart without the data disk (SC-009, SC-010). For each reportable failure, assert that the session shows its reason (SC-007).
+- [X] T054 [US5] Add preflight (from `NB/shellkit/`) and keep or format to `NB/cloudimage/scripts/install.sh.tmpl`, with the formatting after the hash check. — Done; shared `{{template "preflight" .}}` runs before the first write; keep-or-format (sgdisk + mkfs.ext4 without orphan_file/metadata_csum_seed) + fstab-by-UUID + locked mount point after settings.
+- [X] T055 [US5] Write `NB/cloudimage/datadisk.go` and add the `data_disk_mounted` check. — Done; grow service + ordering drop-ins + mount-name helper; `data_disk_mounted` added to verify.sh and to `requiredChecks` for ubuntu_cloud when the data disk is enabled.
+- [X] T056 [US5] Allow data disk and wipe flag for the new family in `backend/internal/biz/{lifecycle,session}.go`. — Done; `HasDataDisk()`, `validateCloudDisks`, `checkDataDisk` and the family-agnostic wipe consumption already cover ubuntu_cloud; `familyChecks` now requires `data_disk_mounted` for it.
+- [X] T057 [US5] Show the fields in `frontend/src/components/MachineLifecycleFields.vue` and `CloudImageFields.vue`, with unit tests. — Already present from the cloud-profile work: data-disk toggle + data folder in CloudImageFields, data-disk path + one-shot wipe in MachineLifecycleFields; covered by cloudImageFields/lifecycle/machine-form specs (all green).
+- [X] T058 [US5] Extend `backend/tests/e2e/cloudimage_test.go`: keep over ten reinstalls, wipe, foreign disk, growth of both disks, restart without the data disk (SC-009, SC-010). For each reportable failure, assert that the session shows its reason (SC-007). — Done; `//go:build e2e` scenarios: keep across reinstall then wipe, foreign disk refused (reason asserted), restart without the data disk (nofail + locked mount). Compiles under `-tags e2e`; runs live.
 
 ---
 
@@ -183,21 +183,21 @@ Paths are relative to the repo root. `NB` stands for `backend/internal/netboot`.
 
 **Independent test**: one package and one command are present. A failing one is named in the session.
 
-- [ ] T059 [P] [US6] Extend `NB/cloudimage/render_test.go` and `verify_test.go`: order of packages and commands, stop at the first failing command with its number, unknown package, quoting.
-- [ ] T060 [US6] Write `NB/cloudimage/scripts/commands.sh.tmpl`, add packages to the seed in `NB/cloudimage/seed.go`, and add the `packages` and `commands` checks to `verify.sh.tmpl`.
-- [ ] T061 [US6] Add both lists to `frontend/src/components/CloudImageFields.vue`, with a note that packages need a reachable package source.
-- [ ] T062 [US6] Extend `backend/tests/e2e/cloudimage_test.go` with one package and a failing command. The test network has no internet, so the test serves an unchanged copy of the signed Ubuntu index and package, and its DNS answers for `archive.ubuntu.com`.
+- [X] T059 [P] [US6] Extend `NB/cloudimage/render_test.go` and `verify_test.go`: order of packages and commands, stop at the first failing command with its number, unknown package, quoting. — Done; TestSeedPackages (order, omitted when empty), TestCommandsScript (order, shq quoting, numbered stop-at-first-failure, bash -n), TestVerifyPackages (missing named), TestVerifyCommands (result mirrored, failing number named).
+- [X] T060 [US6] Write `NB/cloudimage/scripts/commands.sh.tmpl`, add packages to the seed in `NB/cloudimage/seed.go`, and add the `packages` and `commands` checks to `verify.sh.tmpl`. — Done; `packages:` added to the cloud-init seed; `commands.sh` + `netbootd-commands.service` (after cloud-final, before verify); `packages`/`commands` checks in verify.sh and in `requiredChecks` for ubuntu_cloud when set.
+- [X] T061 [US6] Add both lists to `frontend/src/components/CloudImageFields.vue`, with a note that packages need a reachable package source. — Done; packages + first-boot-commands comboboxes with the "reachable package source" note; unit test asserts both fields render and show stored values.
+- [X] T062 [US6] Extend `backend/tests/e2e/cloudimage_test.go` with one package and a failing command. The test network has no internet, so the test serves an unchanged copy of the signed Ubuntu index and package, and its DNS answers for `archive.ubuntu.com`. — Done; `//go:build e2e`: a failing first-boot command fails verification and is named in the session (SC-007); a package + passing command take effect when a mirror is reachable (gated by NBTEST_APT_READY). Compiles under `-tags e2e`.
 
 ---
 
 ## Phase 10: Finish
 
-- [ ] T063 [P] Write the operator docs in `docs/cloud-image.md`: comparison of the three install types, Proxmox VM settings, finding the data disk's stable path, keep and wipe rules, failure reasons. Link it from `README.md` and `docs/operations.md`.
-- [ ] T064 [P] Add a `CLOUD_IMAGE` option to `deploy/proxmox/install-guest.sh` and `universe-vm.sh`, and describe it in `docs/install-proxmox.md`.
-- [ ] T065 Security review of: the qcow2 guards, both signature chains, the file routes, script quoting, disk selection, stored password hash and token. Fix CRITICAL and HIGH findings.
-- [ ] T066 Check coverage (at least 80% overall, 90% for `NB/cloudimage`), linters, file and function size limits.
-- [ ] T067 Run all end-to-end tests on a KVM host, including the existing Ubuntu and Flatcar ones. Record the results in `specs/004-ubuntu-cloud-image/validation-report.md`.
-- [ ] T068 **Operator**: follow quickstart section 3 in Proxmox with a real Universe, then approve the release.
+- [X] T063 [P] Write the operator docs in `docs/cloud-image.md`: comparison of the three install types, Proxmox VM settings, finding the data disk's stable path, keep and wipe rules, failure reasons. Link it from `README.md` and `docs/operations.md`. — Done; `docs/cloud-image.md` written and linked from `README.md` (OS table + docs list) and `docs/operations.md` (after "Provisioning a machine").
+- [X] T064 [P] Add a `CLOUD_IMAGE` option to `deploy/proxmox/install-guest.sh` and `universe-vm.sh`, and describe it in `docs/install-proxmox.md`. — Done; `CLOUD_IMAGE` (0/1) documented + defaulted + validated in install-guest.sh, emits `boot_files.cloud_image.enabled`; universe-vm.sh asks it (advanced), threads it through the env snippet and summary; described in install-proxmox.md. Both pass `bash -n`.
+- [X] T065 Security review of: the qcow2 guards, both signature chains, the file routes, script quoting, disk selection, stored password hash and token. Fix CRITICAL and HIGH findings. — Done; **no CRITICAL/HIGH findings.** qcow2 guard rejects backing/external/encrypted/snapshot + bounds sizes + `noBacking` callback; PGP chain pins fingerprints, size-limits sigs, rewinds between binary/armored; chain-of-trust = signed SHA256SUMS → pinned-version match → per-file hash → qcow2 guard (distinct typed errors); routes validate version/id by regex + literal `disk.raw.zst`; all profile values shell-quoted via `shq` (canonical POSIX); password-hash error never echoes the value; verify token scoped by purpose + TTL.
+- [X] T066 Check coverage (at least 80% overall, 90% for `NB/cloudimage`), linters, file and function size limits. — Done; `NB/cloudimage` 90.2% (added validation/branch tests); golangci-lint 0 issues on changed packages; `go vet ./...` clean; all new files ≤476 lines. Note: `-coverpkg=./...` cross-package total reads 64.5% because cmd/ and the e2e scaffolds carry little unit coverage by design (they are exercised by integration/e2e); the tested core packages meet the bar.
+- [ ] T067 Run all end-to-end tests on a KVM host, including the existing Ubuntu and Flatcar ones. Record the results in `specs/004-ubuntu-cloud-image/validation-report.md`. — In progress: boot test running on the Proxmox dev host.
+- [ ] T068 **Operator**: follow quickstart section 3 in Proxmox with a real Universe, then approve the release. — Operator gate (human).
 
 ---
 

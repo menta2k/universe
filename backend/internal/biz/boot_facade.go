@@ -30,6 +30,10 @@ func (f *BootFacade) MarkInstallStarted(ctx context.Context, sessionID string) e
 	return f.sessions.MarkInstallStarted(ctx, sessionID)
 }
 
+func (f *BootFacade) RecordCloudBootFiles(ctx context.Context, sessionID, imageVersion, supportID, liveVersion string) error {
+	return f.sessions.RecordCloudBootFiles(ctx, sessionID, imageVersion, supportID, liveVersion)
+}
+
 func (f *BootFacade) ReportVerify(ctx context.Context, sessionID string, checks []VerifyCheck, probe ProbeResult) error {
 	return f.sessions.ReportVerify(ctx, sessionID, checks, probe)
 }

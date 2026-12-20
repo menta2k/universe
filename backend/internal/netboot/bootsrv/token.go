@@ -33,6 +33,12 @@ type SeedPayload struct {
 	// DataWipe carries the session's one-shot data-disk wipe (003) so the
 	// renderer needs no database read.
 	DataWipe bool `json:"data_wipe,omitempty"`
+	// Ubuntu cloud image (004). The versions are chosen when the boot script
+	// is served and pinned in the token, so the install config and file
+	// routes resolve the same files even if a newer image arrives meanwhile.
+	ImageVersion string `json:"image_version,omitempty"`
+	SupportID    string `json:"support_id,omitempty"`
+	LiveVersion  string `json:"live_version,omitempty"`
 }
 
 // Token purposes.

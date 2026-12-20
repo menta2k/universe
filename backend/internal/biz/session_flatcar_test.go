@@ -203,6 +203,8 @@ func TestRequiredChecksByProfile(t *testing.T) {
 	}{
 		{"no profile", nil, m, base},
 		{"ubuntu", &Profile{OSFamily: OSUbuntu}, prod, base + ",prod_address"},
+		{"ubuntu_cloud", &Profile{OSFamily: OSUbuntuCloud}, m, base},
+		{"ubuntu_cloud prod", &Profile{OSFamily: OSUbuntuCloud}, prod, base + ",prod_address"},
 		{"flatcar", &Profile{OSFamily: OSFlatcar}, m, base + ",update_conf"},
 		{"flatcar data disk", &Profile{OSFamily: OSFlatcar, DataDiskEnabled: true}, m,
 			base + ",update_conf,data_disk_mounted,docker_on_data_disk"},

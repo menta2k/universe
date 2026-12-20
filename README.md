@@ -9,6 +9,7 @@ Supported operating systems:
 | OS | Releases | Installer | Notes |
 |---|---|---|---|
 | Ubuntu Server | 22.04 (jammy), 24.04 (noble) | **autoinstall** (cloud-init NoCloud seed) | |
+| Ubuntu cloud image | 24.04 (noble) minimal, **virtual machines only** | the pre-built raw image is written to disk, then cloud-init configures it on first boot | hardened SSH and firewall, first-boot verification; optional data disk kept across reinstall, first-boot packages and commands ([`specs/004-ubuntu-cloud-image/`](specs/004-ubuntu-cloud-image/), [`docs/cloud-image.md`](docs/cloud-image.md)) |
 | Flatcar Container Linux | stable, beta, alpha channels (or a pinned version), **amd64 only** | Ignition + `flatcar-install` from a local, signature-verified mirror | hardened SSH and firewall, first-boot verification ([`specs/002-flatcar/`](specs/002-flatcar/)); day-2 lifecycle: updates from an internal Nebraska server in maintenance windows, a data disk kept across reinstall, Docker Compose as a pinned sysext ([`specs/003-flatcar-lifecycle/`](specs/003-flatcar-lifecycle/)) |
  Machines, installation profiles, DHCP configuration,
 boot artifacts, and full provisioning history are managed through a Go
@@ -121,3 +122,6 @@ Nebraska on a new, minimal Proxmox VM, without Docker, by script
 ([`deploy/proxmox/`](deploy/proxmox/)) or step by step.
 [`docs/nebraska.md`](docs/nebraska.md) sets up Flatcar OS updates from your own
 Nebraska update server (Docker).
+[`docs/cloud-image.md`](docs/cloud-image.md) explains the Ubuntu cloud-image
+install type: when to use it, Proxmox VM settings, the data disk, and failure
+reasons.

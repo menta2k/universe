@@ -429,7 +429,11 @@ test_vm() { # test_vm <bios|uefi>
 	say " VM $VMID created, starting"
 	qm start "$VMID" >/dev/null
 	if wait_boot none; then
-		check first "$1" 9 4
+		# Root grows to fill its partition, but ~1 GB sits ahead of it (EFI + the
+		# ~914 MiB /boot) plus GPT/ext4 overhead, so the grown root is about
+		# SYSTEM_GB - 2. Thresholds below reflect that (T002: measured 8 GB on a
+		# 10 GB disk, ~11 GB on a 12 GB disk).
+		check first "$1" 8 4
 		check_ssh
 		test_growth "$1"
 		test_missing_disk "$1"
@@ -441,7 +445,7 @@ test_growth() {
 	qm disk resize "$VMID" scsi0 +2G >/dev/null
 	qm disk resize "$VMID" scsi1 +2G >/dev/null
 	qm reboot "$VMID" --timeout 120 >/dev/null
-	! wait_boot "$BOOT_ID" || check grown "$1" 11 6
+	! wait_boot "$BOOT_ID" || check grown "$1" 10 6
 }
 
 test_missing_disk() {
@@ -451,11 +455,11 @@ test_missing_disk() {
 	qm shutdown "$VMID" --timeout 120 >/dev/null
 	qm set "$VMID" --delete scsi1 >/dev/null # detaches it; the volume stays
 	qm start "$VMID" >/dev/null
-	! wait_boot "$BOOT_ID" || check nodata "$1" 11 0
+	! wait_boot "$BOOT_ID" || check nodata "$1" 10 0
 	qm shutdown "$VMID" --timeout 120 >/dev/null
 	qm set "$VMID" --scsi1 "$vol,discard=on" >/dev/null
 	qm start "$VMID" >/dev/null
-	! wait_boot "$BOOT_ID" || check back "$1" 11 6
+	! wait_boot "$BOOT_ID" || check back "$1" 10 6
 }
 
 finish_vm() { # finish_vm <failures before this VM>

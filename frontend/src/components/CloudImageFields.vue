@@ -28,6 +28,15 @@ function errorsFor(field: string): readonly string[] {
 function onFirewall(value: readonly string[] | null): void {
   update({ firewallAllow: (value ?? []).map((v) => v.trim()).filter(Boolean) })
 }
+
+function onPackages(value: readonly string[] | null): void {
+  update({ packages: (value ?? []).map((v) => v.trim()).filter(Boolean) })
+}
+
+function onCommands(value: readonly string[] | null): void {
+  // Commands keep their order and inner spacing; only blank entries are dropped.
+  update({ commands: (value ?? []).map((v) => v.trim()).filter(Boolean) })
+}
 </script>
 
 <template>
@@ -104,6 +113,38 @@ function onFirewall(value: readonly string[] | null): void {
       />
     </template>
   </v-combobox>
+
+  <v-combobox
+    chips
+    class="mt-3"
+    closable-chips
+    data-testid="field-cloud-packages"
+    :error-messages="errorsFor('packages')"
+    hint="Debian package names, installed on first boot. Needs a reachable package source (the test network has none). Press Enter after each."
+    label="Extra packages (optional)"
+    :model-value="modelValue.packages"
+    multiple
+    persistent-hint
+    prepend-inner-icon="mdi-package-variant-closed"
+    variant="outlined"
+    @update:model-value="onPackages"
+  />
+
+  <v-combobox
+    chips
+    class="mt-3"
+    closable-chips
+    data-testid="field-cloud-commands"
+    :error-messages="errorsFor('late_commands')"
+    hint="Shell commands run once, in order, after the packages. The install stops at the first that fails. Press Enter after each."
+    label="First-boot commands (optional)"
+    :model-value="modelValue.commands"
+    multiple
+    persistent-hint
+    prepend-inner-icon="mdi-console-line"
+    variant="outlined"
+    @update:model-value="onCommands"
+  />
 
   <v-switch
     class="mt-3"

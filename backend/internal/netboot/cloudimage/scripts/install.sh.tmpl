@@ -1,0 +1,207 @@
+#!/bin/bash
+# netbootd Ubuntu cloud-image installer (contracts §4). Generated per session;
+# runs once in the mirrored Flatcar live environment, writes the prepared image
+# to the install disk, adds support packages and settings, then reboots into
+# the installed system. Based on the proven steps of boot-test.sh (research R5
+# to R9), without the data disk (US1).
+set -euo pipefail
+REPORT_URL={{shq .ReportURL}}
+DISK={{shq .InstallDisk}}
+BOOT_MAC={{shq .BootMAC}}
+IMAGE_URL={{shq .ImageURL}}
+IMAGE_SHA={{shq .ImageSHA256}}
+DISK_BYTES={{.DiskBytes}}
+STAGE={{shq .StageDir}}
+TARGET={{shq .Target}}
+{{- if .SupportID}}
+SUPPORT_URL={{shq .SupportURL}}
+SUPPORT_SHA={{shq .SupportSHA256}}
+{{- end}}
+
+reported=
+# fail REASON [FOUND]: report a known failure and stop; the machine is left
+# running for inspection (contracts §4).
+fail() {
+	reported=1
+	_found=$(printf '%s' "${2:-}" | tr -c 'A-Za-z0-9 ._:=/-' '_' | cut -c1-200)
+	echo "netbootd: install failed: $1 ($_found)" >&2
+	trap - EXIT
+	curl -fsS --retry 5 --max-time 30 -X POST --data-urlencode status=failed \
+		--data-urlencode "reason=$1" --data-urlencode "found=$_found" "$REPORT_URL" || true
+	exit 1
+}
+
+# report_failure catches any unexpected error (set -e) and reports it with the
+# journal tail, unless a fail() already reported a specific reason.
+report_failure() {
+	rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	[ -n "$reported" ] && exit "$rc"
+	sleep 1
+	tail=$(journalctl -u netbootd-install.service -n 200 --no-pager 2>/dev/null || true)
+	curl -fsS --retry 5 --max-time 30 -X POST --data-urlencode status=failed \
+		--data-urlencode reason=install_failed --data-urlencode "log_tail=$tail" "$REPORT_URL" || true
+	exit "$rc"
+}
+trap report_failure EXIT
+
+# partdev DISK N: the device of partition N (sda1, nvme0n1p1).
+partdev() { case "$1" in *[0-9]) printf '%sp%s' "$1" "$2";; *) printf '%s%s' "$1" "$2";; esac; }
+{{template "diskid"}}
+
+# --- checks: nothing is written to any disk until all of them pass ----------
+# lsblk, not "[ -b ]", decides that the disk exists and is a whole disk, so
+# both sides use the same view the data-disk preflight does.
+dev=$DISK
+type=$(lsblk -ndo TYPE "$dev" 2>/dev/null) || fail install_disk_missing "$DISK"
+[ "$type" = disk ] || fail install_disk_missing "$DISK is not a whole disk ($type)"
+
+# An unstable kernel name (/dev/sda) is only allowed when the machine has a
+# single disk; a /dev/disk/by-id or by-path name is always unambiguous.
+case "$DISK" in
+	/dev/disk/by-id/*|/dev/disk/by-path/*) ;;
+	*)
+		n=$(lsblk -dno TYPE | grep -c '^disk$' || true)
+		[ "${n:-0}" -le 1 ] || fail install_disk_ambiguous "$n disks; $DISK is not a stable name"
+		;;
+esac
+
+size=$(blockdev --getsize64 "$dev" 2>/dev/null || echo 0)
+[ "$size" -ge "$DISK_BYTES" ] || fail install_disk_too_small "$size bytes, need $DISK_BYTES"
+{{- if .DataDisk}}
+{{template "preflight" .}}
+# The data disk is inspected before anything is written to any disk (003 rules,
+# research R8): a netbootd disk is kept, a blank one is accepted, anything else
+# is refused unless this session consumed the one-shot wipe flag.
+preflight_data_disk
+{{- end}}
+
+# --- first write: stream the image straight onto the disk (no room to spool a
+# multi-GB file in the live system's RAM) and hash the stream as it passes ----
+set -o pipefail
+shafile=$(mktemp)
+if ! curl -fsSL --retry 3 --max-time 1800 "$IMAGE_URL" \
+		| tee >(sha256sum | cut -d' ' -f1 >"$shafile") \
+		| zstd -dc | dd of="$dev" bs=4M conv=fsync status=none; then
+	fail image_write_failed "$DISK"
+fi
+got=$(cat "$shafile" 2>/dev/null || true)
+rm -f "$shafile"
+[ "$got" = "$IMAGE_SHA" ] || fail image_hash_mismatch "$got"
+
+# The image was built for a smaller disk; move the GPT backup header to the end
+# of the real disk so the kernel sees a valid table, then let the installed
+# system's cloud-init grow the root partition on first boot (research R5).
+sgdisk -e "$dev" >/dev/null 2>&1 || sfdisk --quiet --relocate gpt-bak-std "$dev" >/dev/null 2>&1 || true
+partprobe "$dev" >/dev/null 2>&1 || true
+udevadm settle
+
+mkdir -p "$TARGET"
+mount "$(partdev "$dev" 1)" "$TARGET" || fail target_mount_failed "$DISK"
+{{- if .SupportID}}
+
+# --- support packages: installed offline in a locked-down chroot (no network,
+# no host devices), so they only ever see the new disk -----------------------
+mkdir -p /run/netbootd/support "$TARGET/opt/netbootd/debs"
+curl -fsSL --retry 3 --max-time 300 "$SUPPORT_URL" -o /run/netbootd/support.tar || fail support_packages_failed download
+printf '%s  %s\n' "$SUPPORT_SHA" /run/netbootd/support.tar | sha256sum --quiet -c - || fail support_packages_failed hash
+tar -xf /run/netbootd/support.tar -C /run/netbootd/support || fail support_packages_failed extract
+cp /run/netbootd/support/*.deb "$TARGET/opt/netbootd/debs/" || fail support_packages_failed stage
+printf '#!/bin/sh\nexit 101\n' >"$TARGET/usr/sbin/policy-rc.d"
+chmod 0755 "$TARGET/usr/sbin/policy-rc.d"
+unshare --mount --pid --net --fork --propagation private bash -euc '
+	root=$1
+	mount -t tmpfs -o mode=755 dev "$root/dev"
+	while read -r n major minor; do mknod -m 666 "$root/dev/$n" c "$major" "$minor"; done <<-LIST
+		null 1 3
+		zero 1 5
+		full 1 7
+		random 1 8
+		urandom 1 9
+		tty 5 0
+	LIST
+	ln -s /proc/self/fd "$root/dev/fd"
+	mount -t proc proc "$root/proc"
+	export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin
+	chroot "$root" sh -ec "dpkg -i /opt/netbootd/debs/*.deb"
+	[ -z "$(chroot "$root" dpkg --audit)" ]
+' _ "$TARGET" || fail support_packages_failed install
+rm -f "$TARGET/usr/sbin/policy-rc.d" "$TARGET"/opt/netbootd/debs/*.deb
+rmdir "$TARGET/opt/netbootd/debs" 2>/dev/null || true
+{{- end}}
+
+# --- settings: place each staged file at its target path and mode (§5) ------
+{{- range .Placed}}
+install -D -m {{.Mode}} -o 0 -g 0 {{shq $.StageDir}}/{{printf "%03d" .Index}} "$TARGET"{{shq .Path}} || fail settings_failed {{shq .Path}}
+{{- end}}
+chmod 0700 "$TARGET"{{shq .SeedDir}} || fail settings_failed {{shq .SeedDir}}
+{{- if .ProdNetwork}}
+
+# Production NIC (research R5): the first physical NIC whose MAC differs from
+# the boot NIC. A single-NIC machine uses the boot NIC.
+PROD=
+for d in /sys/class/net/*; do
+	[ -e "$d/device" ] || continue
+	m=$(cat "$d/address" 2>/dev/null) || continue
+	[ -n "$m" ] && [ "$m" != "$BOOT_MAC" ] || continue
+	PROD=$m
+	break
+done
+[ -n "$PROD" ] || PROD=$BOOT_MAC
+sed -i "s/__PROD_MAC__/$PROD/g" "$TARGET"{{shq .NetworkConfigPath}} || fail settings_failed network-config
+{{- end}}
+
+# verify.sh compares the installed root's disk against this machine's install
+# disk; fill in its stable identity now that the disk is known (research R13).
+root_id=$(disk_identity "$dev")
+[ -n "$root_id" ] || fail settings_failed "cannot determine stable identity of $DISK"
+sed -i "s|__ROOT_DISK_ID__|$root_id|" "$TARGET"{{shq .VerifyScriptPath}} || fail settings_failed verify_disk_id
+
+{{- if .DataDisk}}
+
+# --- data disk: keep an existing netbootd disk, else (blank or wipe) make one
+# nb-data GPT partition and ext4 filesystem; mount it by UUID (research R8) ---
+DATA_MOUNT={{shq .DataMount}}
+DATA_LABEL={{shq .DataLabel}}
+ddev=$(readlink -f "$DATA_DISK")
+drows=$(lsblk -nP -o TYPE,PTTYPE,PARTLABEL,FSTYPE,LABEL "$ddev" 2>/dev/null) || fail data_disk_format_failed probe
+ddisk=$(printf '%s\n' "$drows" | head -n 1)
+dparts=$(printf '%s\n' "$drows" | grep '^TYPE="part"' || true)
+dn=$(printf '%s' "$dparts" | grep -c . || true)
+keep=
+if [ "$DATA_WIPE" != 1 ] && [ "$dn" -eq 1 ] && [ "$(pf_field "$ddisk" PTTYPE)" = gpt ] &&
+	[ "$(pf_field "$dparts" PARTLABEL)" = "$DATA_LABEL" ] &&
+	[ "$(pf_field "$dparts" FSTYPE)" = "$DATA_FS" ]; then
+	keep=1
+fi
+dpart=$(partdev "$ddev" 1)
+if [ -z "$keep" ]; then
+	sgdisk --zap-all "$ddev" >/dev/null 2>&1 || fail data_disk_format_failed zap
+	sgdisk -n 1:0:0 -c "1:$DATA_LABEL" -t 1:8300 "$ddev" >/dev/null 2>&1 || fail data_disk_format_failed partition
+	partprobe "$ddev" >/dev/null 2>&1 || true
+	udevadm settle
+	# ext4 without orphan_file/metadata_csum_seed so the installed tools agree (R8).
+	mkfs.ext4 -F -O ^orphan_file,^metadata_csum_seed -L "$DATA_LABEL" "$dpart" >/dev/null 2>&1 ||
+		fail data_disk_format_failed mkfs
+fi
+duuid=$(blkid -s UUID -o value "$dpart" 2>/dev/null) || fail data_disk_format_failed uuid
+[ -n "$duuid" ] || fail data_disk_format_failed "no uuid for $dpart"
+# fstab by UUID: nofail so a missing disk never blocks boot; x-systemd.growfs
+# grows the filesystem once the partition has grown.
+printf 'UUID=%s %s %s nofail,x-systemd.growfs 0 2\n' "$duuid" "$DATA_MOUNT" "$DATA_FS" >>"$TARGET/etc/fstab" ||
+	fail data_disk_format_failed fstab
+# The empty mount point is made immutable so nothing writes into it while the
+# disk is absent (research R8); the mount covers it at boot.
+mkdir -p "$TARGET$DATA_MOUNT" || fail data_disk_format_failed mountdir
+chattr +i "$TARGET$DATA_MOUNT" 2>/dev/null || true
+{{- end}}
+
+# Enable our units on the target offline (no chroot needed).
+systemctl --root="$TARGET" enable {{range .Enable}}{{shq .}} {{end}}>/dev/null 2>&1 || fail settings_failed enable_units
+
+# --- finish -----------------------------------------------------------------
+sync
+umount -R "$TARGET" || true
+trap - EXIT
+curl -fsS --retry 5 --max-time 30 -X POST -d status=ok "$REPORT_URL"
+systemctl reboot

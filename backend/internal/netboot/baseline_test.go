@@ -63,6 +63,19 @@ func (b *baselineTokens) Update(_ context.Context, _ string, p bootsrv.SeedPaylo
 	return nil
 }
 
+// baselineCloud is never exercised (baseline covers only flatcar and ubuntu).
+type baselineCloud struct{}
+
+func (baselineCloud) ReadyCloudImages(context.Context, string) ([]string, error) {
+	return nil, biz.ErrEntityNotFound
+}
+func (baselineCloud) GetCloudImage(context.Context, string, string) (*biz.CloudImage, error) {
+	return nil, biz.ErrEntityNotFound
+}
+func (baselineCloud) NewestSupportSet(context.Context) (*biz.Artifact, error) {
+	return nil, biz.ErrEntityNotFound
+}
+
 type baselineArtifacts struct{ bootsrv.ArtifactSource }
 
 func (baselineArtifacts) ListFlatcarVersions(context.Context, string) ([]string, error) {
@@ -163,7 +176,7 @@ func TestBaselineDocuments(t *testing.T) {
 				c.machine(dec.Machine)
 			}
 			c.opts.VerifyURL = "http://10.0.0.1:8082"
-			h := bootsrv.NewServer("http://boot:8082", baselineBoot{dec: dec}, baselineArtifacts{}, &baselineTokens{},
+			h := bootsrv.NewServer("http://boot:8082", baselineBoot{dec: dec}, baselineArtifacts{}, baselineCloud{}, &baselineTokens{},
 				baselineCreds{}, nil, slog.New(slog.NewTextHandler(t.Output(), nil)), c.opts).Handler()
 
 			got := "--- boot script ---\n" + baselineGet(t, h, "/boot/ipxe/"+baselineMAC)

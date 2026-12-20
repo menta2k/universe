@@ -49,6 +49,12 @@ about 5 to 15 minutes. Continue with [step 11](#11-first-login).
     SSH_KEY_FILE=/root/ops.pub ./universe-vm.sh
   ```
 
+- **Ubuntu cloud image (fast, VM-only install type):** add `CLOUD_IMAGE=1` to
+  mirror the Ubuntu minimal cloud image as well, so the cloud-image install type
+  is ready out of the box. The advanced-settings run also asks for it. It sets
+  `boot_files.cloud_image.enabled: true` in the VM's config, and netbootd
+  fetches and verifies the image at startup. See [`cloud-image.md`](cloud-image.md)
+  for what the type does.
 - **If the installation stops:** the VM is kept. Read
   `/var/log/universe-install.log` in it, fix the cause and run
   `systemctl restart universe-install`. Passwords, databases and the data disk

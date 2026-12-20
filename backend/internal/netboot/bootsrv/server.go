@@ -22,6 +22,16 @@ type BootUsecase interface {
 	MarkInstallStarted(ctx context.Context, sessionID string) error
 	// ReportVerify finishes a verifying Flatcar session (research R12).
 	ReportVerify(ctx context.Context, sessionID string, checks []biz.VerifyCheck, probe biz.ProbeResult) error
+	// RecordCloudBootFiles pins the Ubuntu cloud-image versions a session
+	// booted with (004), when its boot script is served.
+	RecordCloudBootFiles(ctx context.Context, sessionID, imageVersion, supportID, liveVersion string) error
+}
+
+// CloudImageSource resolves the ready Ubuntu cloud image for a profile (004).
+type CloudImageSource interface {
+	ReadyCloudImages(ctx context.Context, release string) ([]string, error)
+	GetCloudImage(ctx context.Context, release, version string) (*biz.CloudImage, error)
+	NewestSupportSet(ctx context.Context) (*biz.Artifact, error)
 }
 
 // ArtifactSource opens boot file content for streaming.
@@ -44,6 +54,7 @@ type Server struct {
 	externalURL string
 	boot        BootUsecase
 	artifacts   ArtifactSource
+	cloud       CloudImageSource
 	tokens      Tokens
 	creds       CredentialMinter
 	events      *biz.EventRecorder
@@ -90,7 +101,7 @@ type BootOptions struct {
 }
 
 func NewServer(
-	externalURL string, boot BootUsecase, artifacts ArtifactSource,
+	externalURL string, boot BootUsecase, artifacts ArtifactSource, cloud CloudImageSource,
 	tokens Tokens, creds CredentialMinter, events *biz.EventRecorder, log *slog.Logger,
 	opts BootOptions,
 ) *Server {
@@ -105,7 +116,7 @@ func NewServer(
 	}
 	return &Server{
 		externalURL: strings.TrimRight(externalURL, "/"),
-		boot:        boot, artifacts: artifacts, tokens: tokens,
+		boot:        boot, artifacts: artifacts, cloud: cloud, tokens: tokens,
 		creds: creds, events: events, log: log, opts: opts,
 	}
 }
@@ -123,6 +134,9 @@ func (s *Server) Handler() http.Handler {
 	// Flatcar (contracts §3.3–3.6). GET routes also match HEAD.
 	mux.HandleFunc("GET /boot/ignition/{token}", s.handleIgnition)
 	mux.HandleFunc("GET /boot/flatcar/{version}/{file}", s.handleFlatcarMirror)
+	// Ubuntu cloud image (004, contracts §3). GET routes also match HEAD.
+	mux.HandleFunc("GET /boot/cloud-image/support/{file}", s.handleCloudImageSupport)
+	mux.HandleFunc("GET /boot/cloud-image/{version}/{file}", s.handleCloudImageDisk)
 	mux.HandleFunc("POST /boot/verify/{token}", s.handleVerify)
 	mux.HandleFunc("GET /boot/sysext/compose/{version}", s.handleSysext)
 	return mux
@@ -161,6 +175,9 @@ func (s *Server) handleIPXE(w http.ResponseWriter, r *http.Request) {
 	switch dec.Profile.OSFamily {
 	case biz.OSFlatcar:
 		s.handleFlatcarIPXE(w, r, dec, mac)
+		return
+	case biz.OSUbuntuCloud:
+		s.handleCloudImageIPXE(w, r, dec, mac)
 		return
 	case biz.OSUbuntu, "":
 	default:

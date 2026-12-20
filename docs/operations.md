@@ -51,6 +51,11 @@ page (or `GET /api/v1/dhcp/conflicts` returns rows):
 Unknown (unregistered) MACs that attempt to boot are denied and recorded under
 **Machines → Unknown boots**, where they can be registered in one click.
 
+For the **Ubuntu cloud image** install type (fast, virtual machines only), see
+[`cloud-image.md`](cloud-image.md): it writes the pre-built 24.04 minimal image
+to disk and configures the installed system from a cloud-init seed, with an
+optional data disk kept across reinstalls and first-boot packages and commands.
+
 ## Provisioning Flatcar Container Linux (amd64)
 
 Flatcar machines install from a local mirror. netbootd never fetches the

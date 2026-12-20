@@ -1,0 +1,20 @@
+#!/bin/bash
+# netbootd first-boot commands (004, US6). Runs the profile's commands once, in
+# order, after cloud-init has installed packages. It stops at the first command
+# that fails and records its number so verify.sh can report it. The commands
+# are single-quoted by the renderer.
+set -u
+RESULT=/var/lib/netbootd/commands-result
+mkdir -p /var/lib/netbootd
+n=0
+# run CMD executes one command through bash; on failure it records the number
+# (1-based, in order) and stops so later commands never run on a broken host.
+run() {
+	n=$((n + 1))
+	if ! bash -c "$1"; then
+		printf 'failed at %s\n' "$n" >"$RESULT"
+		exit 1
+	fi
+}
+{{range .Commands}}run {{shq .}}
+{{end}}printf 'ok\n' >"$RESULT"

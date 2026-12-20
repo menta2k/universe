@@ -72,3 +72,22 @@ func (a *app) ensureCloudImage(ctx context.Context) {
 	}
 	a.log.Info("cloud image auto-fetch", "version", v, "state", state)
 }
+
+// cloudImageSource adapts the image-state repo and the artifact store into the
+// single bootsrv.CloudImageSource the boot server consumes (004).
+type cloudImageSource struct {
+	images *data.CloudImageRepo
+	store  *data.ArtifactStore
+}
+
+func (c cloudImageSource) ReadyCloudImages(ctx context.Context, release string) ([]string, error) {
+	return c.images.ReadyCloudImages(ctx, release)
+}
+
+func (c cloudImageSource) GetCloudImage(ctx context.Context, release, version string) (*biz.CloudImage, error) {
+	return c.images.GetCloudImage(ctx, release, version)
+}
+
+func (c cloudImageSource) NewestSupportSet(ctx context.Context) (*biz.Artifact, error) {
+	return c.store.NewestSupportSet(ctx)
+}

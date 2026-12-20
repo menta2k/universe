@@ -319,6 +319,9 @@ func (u *MachineUsecase) Provision(ctx context.Context, machineID string) (*Mach
 	if err := checkDataDisk(profile, m); err != nil {
 		return nil, err
 	}
+	if err := checkProvisionNetwork(profile, m); err != nil {
+		return nil, err
+	}
 	if _, err := u.sessions.GetOpenByMachine(ctx, m.ID); err == nil {
 		return nil, ErrSessionConflict
 	} else if !errors.Is(err, ErrEntityNotFound) {

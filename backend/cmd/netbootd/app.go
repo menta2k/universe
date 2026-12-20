@@ -185,6 +185,7 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	}
 
 	bootSrv := bootsrv.NewServer(cfg.Server.ExternalBootURL, bootFacade, artifactStore,
+		cloudImageSource{images: cloudImages, store: artifactStore},
 		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootOptions(cfg, nfsExportRoot, composeMedia))
 
 	return &app{

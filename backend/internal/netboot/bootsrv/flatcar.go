@@ -67,7 +67,7 @@ func (s *Server) handleIgnition(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if p.OSFamily != string(biz.OSFlatcar) {
+	if p.OSFamily != string(biz.OSFlatcar) && p.OSFamily != string(biz.OSUbuntuCloud) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -76,12 +76,17 @@ func (s *Server) handleIgnition(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	cfg, err := s.renderIgnition(ctx, token, p, dec)
+	var cfg string
+	if p.OSFamily == string(biz.OSUbuntuCloud) {
+		cfg, err = s.renderCloudImageIgnition(ctx, token, p, dec)
+	} else {
+		cfg, err = s.renderIgnition(ctx, token, p, dec)
+	}
 	if err != nil {
 		// Never a partial document (FR-013); never the credentials either.
 		s.log.Error("ignition render failed", "session", dec.Session.ID, "err", err)
 		s.record(ctx, biz.PhaseSeedServed, biz.OutcomeError, dec.Session.ID, dec.Machine.MAC,
-			map[string]any{"reason": "render failed", "os_family": string(biz.OSFlatcar)})
+			map[string]any{"reason": "render failed", "os_family": p.OSFamily})
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -94,8 +99,13 @@ func (s *Server) handleIgnition(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/vnd.coreos.ignition+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, cfg) //nolint:gosec // G705: Ignition JSON, not HTML; nosniff set
-	s.record(ctx, biz.PhaseSeedServed, biz.OutcomeOK, dec.Session.ID, dec.Machine.MAC,
-		map[string]any{"os_family": string(biz.OSFlatcar), "flatcar_version": p.FlatcarVersion})
+	detail := map[string]any{"os_family": p.OSFamily}
+	if p.OSFamily == string(biz.OSUbuntuCloud) {
+		detail["image_version"] = p.ImageVersion
+	} else {
+		detail["flatcar_version"] = p.FlatcarVersion
+	}
+	s.record(ctx, biz.PhaseSeedServed, biz.OutcomeOK, dec.Session.ID, dec.Machine.MAC, detail)
 }
 
 // renderIgnition issues (once) the session's verify token and renders.

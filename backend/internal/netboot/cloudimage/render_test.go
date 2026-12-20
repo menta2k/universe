@@ -3,6 +3,7 @@ package cloudimage
 import (
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -192,5 +193,69 @@ func TestPreviewWarnings(t *testing.T) {
 	res, err := Preview(PreviewInput{Profile: baseInput().Profile, ImageReady: true})
 	if err != nil || len(res.Warnings) != 0 || !strings.Contains(res.MetaData, "preview-host") {
 		t.Errorf("sample machine: %+v, %v", res, err)
+	}
+}
+
+// US6: the requested packages reach cloud-init's package list, in order.
+func TestSeedPackages(t *testing.T) {
+	in := baseInput()
+	in.Profile.Packages = []string{"htop", "jq", "qemu-guest-agent"}
+	s, err := RenderSeed(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.UserData, "packages:") {
+		t.Fatalf("no packages list:\n%s", s.UserData)
+	}
+	last := -1
+	for _, p := range in.Profile.Packages {
+		i := strings.Index(s.UserData, p)
+		if i < 0 {
+			t.Errorf("package %q missing from user-data", p)
+		}
+		if i < last {
+			t.Errorf("package %q is out of order", p)
+		}
+		last = i
+	}
+	// No packages field when none are set.
+	if plain, _ := RenderSeed(baseInput()); strings.Contains(plain.UserData, "packages:") {
+		t.Error("packages list present without any packages")
+	}
+}
+
+// US6: commands.sh runs each command in order, quoted, and stops at the first
+// failure recording its number.
+func TestCommandsScript(t *testing.T) {
+	cmds := []string{"echo first", "systemctl restart thing", `printf '%s\n' "a b"`}
+	out, err := execScript("commands.sh.tmpl", map[string]any{"Commands": cmds})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := -1
+	for _, c := range cmds {
+		// Each command is passed single-quoted (the renderer's shq).
+		want := "run '" + strings.ReplaceAll(c, "'", `'\''`) + "'"
+		i := strings.Index(out, want)
+		if i < 0 {
+			t.Errorf("missing quoted command %q in:\n%s", want, out)
+		}
+		if i < last {
+			t.Errorf("command %q is out of order", c)
+		}
+		last = i
+	}
+	for _, want := range []string{"n=$((n + 1))", "failed at %s", "exit 1", "printf 'ok\\n' >\"$RESULT\""} {
+		if !strings.Contains(out, want) {
+			t.Errorf("commands.sh missing %q", want)
+		}
+	}
+	// bash -n accepts it.
+	if _, err := exec.LookPath("bash"); err == nil {
+		cmd := exec.Command("bash", "-n")
+		cmd.Stdin = strings.NewReader(out)
+		if o, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("bash -n: %v\n%s", err, o)
+		}
 	}
 }

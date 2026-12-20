@@ -43,10 +43,11 @@ type Seed struct {
 type userData struct {
 	// ManageEtcHosts "localhost" adds the host's own name to /etc/hosts.
 	ManageEtcHosts string `yaml:"manage_etc_hosts"`
-	DisableRoot    bool   `yaml:"disable_root"`
-	SSHPasswords   bool   `yaml:"ssh_pwauth"`
-	Timezone       string `yaml:"timezone,omitempty"`
-	Users          []user `yaml:"users"`
+	DisableRoot    bool     `yaml:"disable_root"`
+	SSHPasswords   bool     `yaml:"ssh_pwauth"`
+	Timezone       string   `yaml:"timezone,omitempty"`
+	Users          []user   `yaml:"users"`
+	Packages       []string `yaml:"packages,omitempty"`
 }
 
 type user struct {
@@ -86,6 +87,7 @@ func RenderSeed(in Input) (Seed, error) {
 	var s Seed
 	if s.UserData, err = encode(userData{
 		ManageEtcHosts: "localhost", DisableRoot: true, Timezone: p.Timezone, Users: []user{account},
+		Packages: trimmedNonEmpty(p.Packages),
 	}); err != nil {
 		return Seed{}, fmt.Errorf("user-data: %w", err)
 	}
@@ -138,6 +140,18 @@ func validateKeys(keys []string) error {
 		}
 	}
 	return nil
+}
+
+// trimmedNonEmpty trims each entry and drops the empties; nil stays nil so the
+// omitempty field disappears when there are no packages.
+func trimmedNonEmpty(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if t := strings.TrimSpace(s); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func trimmed(in []string) []string {

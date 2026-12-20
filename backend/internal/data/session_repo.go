@@ -22,14 +22,16 @@ func NewSessionRepo(d *Data) *SessionRepo { return &SessionRepo{data: d} }
 
 const sessionCols = `id, machine_id, profile_id, profile_version, state,
 	started_at, coalesce(ended_at, 'epoch'::timestamptz), coalesce(failure_phase,''), evidence,
-	install_started_at, verifying_since, data_wipe_requested`
+	install_started_at, verifying_since, data_wipe_requested,
+	coalesce(image_version,''), coalesce(support_id,''), coalesce(live_version,'')`
 
 func scanSession(row pgx.Row) (*biz.Session, error) {
 	var s biz.Session
 	var evidence []byte
 	err := row.Scan(&s.ID, &s.MachineID, &s.ProfileID, &s.ProfileVersion,
 		&s.State, &s.StartedAt, &s.EndedAt, &s.FailurePhase, &evidence,
-		&s.InstallStartedAt, &s.VerifyingSince, &s.DataWipeRequested)
+		&s.InstallStartedAt, &s.VerifyingSince, &s.DataWipeRequested,
+		&s.ImageVersion, &s.SupportID, &s.LiveVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}
@@ -149,6 +151,18 @@ func (r *SessionRepo) MarkInstallStarted(ctx context.Context, id string, at time
 		return false, fmt.Errorf("mark install started: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// SetCloudBootFiles records the Ubuntu cloud-image versions a session booted
+// with (004). Set once, when the boot script is served, so the files stay
+// pinned for the whole install and cannot be garbage-collected.
+func (r *SessionRepo) SetCloudBootFiles(ctx context.Context, id, imageVersion, supportID, liveVersion string) error {
+	if _, err := r.data.Pool.Exec(ctx,
+		`UPDATE provisioning_sessions SET image_version = $2, support_id = $3, live_version = $4
+		 WHERE id = $1 AND state = 'active'`, id, imageVersion, supportID, liveVersion); err != nil {
+		return fmt.Errorf("set cloud boot files: %w", err)
+	}
+	return nil
 }
 
 // SetVerifying moves an active session to verifying (no-op otherwise).

@@ -147,6 +147,21 @@ describe('cloud image profile form', () => {
     })
   })
 
+  it('renders and edits packages and first-boot commands (US6)', async () => {
+    const form = { ...emptyCloudImageForm(), packages: ['htop'], commands: ['echo hi'] }
+    const wrapper = mount(CloudImageFields, {
+      props: { modelValue: form },
+      global: { plugins: [createVuetify({ components, directives })] },
+    })
+    expect(wrapper.find('[data-testid="field-cloud-packages"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="field-cloud-commands"]').exists()).toBe(true)
+    // The note about needing a reachable package source is shown.
+    expect(wrapper.text()).toContain('reachable package source')
+    // Stored values are displayed.
+    expect(wrapper.text()).toContain('htop')
+    expect(wrapper.text()).toContain('echo hi')
+  })
+
   it('checks version, disks and ports', () => {
     const form = emptyCloudImageForm()
     expect(validateCloudImageForm(form)).toEqual({})

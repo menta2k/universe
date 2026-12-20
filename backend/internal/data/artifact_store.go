@@ -175,6 +175,11 @@ func (s *ArtifactStore) GetByKey(ctx context.Context, key biz.ArtifactKey, kind 
 			`SELECT `+artifactCols+` FROM boot_artifacts
 			 WHERE os_family = 'flatcar' AND version = $1 AND kind = $2::artifact_kind
 			 ORDER BY updated_at DESC LIMIT 1`, key.Version, string(kind)))
+	case biz.OSUbuntuCloud:
+		return scanArtifact(s.data.Pool.QueryRow(ctx,
+			`SELECT `+artifactCols+` FROM boot_artifacts
+			 WHERE os_family = 'ubuntu_cloud' AND release = $1 AND version = $2 AND kind = $3::artifact_kind
+			 ORDER BY updated_at DESC LIMIT 1`, key.Release, key.Version, string(kind)))
 	default:
 		return nil, biz.ErrEntityNotFound
 	}

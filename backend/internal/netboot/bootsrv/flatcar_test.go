@@ -25,6 +25,7 @@ type harness struct {
 	boot   *fakeBoot
 	tokens *fakeTokens
 	arts   fakeArtifacts
+	cloud  *fakeCloud
 	events *eventLog
 	prober *fakeProber
 }
@@ -43,10 +44,10 @@ func newHarness(t *testing.T, dec *biz.BootDecision) *harness {
 	t.Helper()
 	hs := &harness{
 		boot: &fakeBoot{dec: dec}, tokens: newFakeTokens(),
-		arts: fakeArtifacts{byName: map[string]*biz.Artifact{}}, events: &eventLog{},
-		prober: &fakeProber{ok: true},
+		arts: fakeArtifacts{byName: map[string]*biz.Artifact{}}, cloud: &fakeCloud{},
+		events: &eventLog{}, prober: &fakeProber{ok: true},
 	}
-	hs.srv = NewServer(testBase, hs.boot, hs.arts, hs.tokens, staticCreds{},
+	hs.srv = NewServer(testBase, hs.boot, hs.arts, hs.cloud, hs.tokens, staticCreds{},
 		biz.NewEventRecorder(hs.events, hs.events, testLog()), testLog(), BootOptions{
 			NFSRoot: true, NFSServerIP: "10.0.0.1", ServeISO: true,
 			FlatcarInstallTimeout: 90 * time.Minute, VerifyTimeout: 30 * time.Minute, Prober: hs.prober,

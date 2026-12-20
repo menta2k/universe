@@ -44,6 +44,19 @@ const isActive = computed(
   () => props.session?.state === 'active' || props.session?.state === 'verifying',
 )
 
+/**
+ * The Ubuntu cloud image version pinned for this install, read from the first
+ * event detail that carries it (ipxe_script / seed_served). Empty for Flatcar
+ * and Ubuntu autoinstall, which have no such field.
+ */
+const imageVersion = computed<string>(() => {
+  for (const event of orderedEvents.value) {
+    const value = event.detail.image_version
+    if (typeof value === 'string' && value) return value
+  }
+  return ''
+})
+
 interface CheckRow {
   readonly name: string
   readonly ok: boolean
@@ -125,6 +138,19 @@ onBeforeUnmount(() => store.unsubscribeLive())
 
 <template>
   <div>
+    <v-chip
+      v-if="imageVersion"
+      class="mb-3 mr-2"
+      color="info"
+      data-testid="image-version-chip"
+      label
+      prepend-icon="mdi-ubuntu"
+      size="small"
+      title="The Ubuntu cloud image version pinned for this install."
+      variant="tonal"
+    >
+      Image {{ imageVersion }}
+    </v-chip>
     <v-chip
       v-if="session?.data_wipe_requested"
       class="mb-3"

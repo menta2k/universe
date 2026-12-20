@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,7 +31,8 @@ func (f fakeArtifacts) GetByKey(_ context.Context, key biz.ArtifactKey, kind biz
 			continue
 		}
 		if key.OSFamily == biz.OSFlatcar && a.Version == key.Version ||
-			key.OSFamily == biz.OSUbuntu && a.Release == key.Release {
+			key.OSFamily == biz.OSUbuntu && a.Release == key.Release ||
+			key.OSFamily == biz.OSUbuntuCloud && a.Version == key.Version {
 			return a, nil
 		}
 	}
@@ -169,6 +171,7 @@ type fakeBoot struct {
 	verifyCalls []verifyCall
 	verifyErr   error
 	lastReport  biz.InstallReport
+	cloudBoot   []string
 }
 
 type verifyCall struct {
@@ -201,6 +204,40 @@ func (f *fakeBoot) ReportInstall(_ context.Context, id string, rep biz.InstallRe
 func (f *fakeBoot) MarkInstallStarted(context.Context, string) error {
 	f.marks++
 	return nil
+}
+
+func (f *fakeBoot) RecordCloudBootFiles(_ context.Context, id, image, support, live string) error {
+	f.cloudBoot = append(f.cloudBoot, strings.Join([]string{id, image, support, live}, ":"))
+	return nil
+}
+
+// fakeCloud resolves Ubuntu cloud-image boot files (004).
+type fakeCloud struct {
+	ready   map[string][]string      // release -> ready versions, newest first
+	images  map[string]*biz.CloudImage
+	support *biz.Artifact
+	err     error
+}
+
+func (c *fakeCloud) ReadyCloudImages(_ context.Context, release string) ([]string, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.ready[release], nil
+}
+
+func (c *fakeCloud) GetCloudImage(_ context.Context, _, version string) (*biz.CloudImage, error) {
+	if img, ok := c.images[version]; ok {
+		return img, nil
+	}
+	return nil, biz.ErrEntityNotFound
+}
+
+func (c *fakeCloud) NewestSupportSet(_ context.Context) (*biz.Artifact, error) {
+	if c.support == nil {
+		return nil, biz.ErrEntityNotFound
+	}
+	return c.support, nil
 }
 
 func (f *fakeBoot) ReportVerify(_ context.Context, id string, checks []biz.VerifyCheck, probe biz.ProbeResult) error {

@@ -12,6 +12,8 @@
 #   ADMIN_NETS=10.0.10.0/24       # comma-separated
 #
 # Optional: UBUNTU_RELEASES ("noble", "noble,jammy"), COMPOSE_VERSION,
+# CLOUD_IMAGE ("1" also mirrors the Ubuntu minimal cloud image for the fast,
+# VM-only install type; default "0"),
 # DATA_DISK (a device, or "none" to keep /data on the system disk),
 # NETBOOTD_VERSION with NETBOOTD_SHA256, NEBRASKA_VERSION with NEBRASKA_DIGEST.
 #
@@ -82,8 +84,9 @@ load_settings() {
 	. "$ENV_FILE"
 
 	: "${PROV_GW:=}" "${PROD_NETS:=}"
-	: "${UBUNTU_RELEASES:=noble}" "${COMPOSE_VERSION:=5.8.1}"
+	: "${UBUNTU_RELEASES:=noble}" "${COMPOSE_VERSION:=5.8.1}" "${CLOUD_IMAGE:=0}"
 	: "${DATA_DISK:=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1}"
+	[[ $CLOUD_IMAGE == 1 ]] && CLOUD_IMAGE_ENABLED=true || CLOUD_IMAGE_ENABLED=false
 	if [[ -z ${NETBOOTD_VERSION:-} ]]; then
 		NETBOOTD_VERSION=0.1.15
 		NETBOOTD_SHA256=a146fdeae223b1ca141b93082c8b424fa34fc27a015665a9dbd8d23905acbf9d
@@ -101,6 +104,7 @@ load_settings() {
 	need ADMIN_NETS "$IP_RE/[0-9]{1,2}(,$IP_RE/[0-9]{1,2})*"
 	need UBUNTU_RELEASES '(noble|jammy)(,(noble|jammy))*'
 	need COMPOSE_VERSION '[0-9]+\.[0-9]+\.[0-9]+'
+	need CLOUD_IMAGE '0|1'
 	need NETBOOTD_VERSION '[0-9]+\.[0-9]+\.[0-9]+'
 	need NETBOOTD_SHA256 '[0-9a-f]{64}' empty-ok
 	need NEBRASKA_VERSION '[0-9]+\.[0-9]+\.[0-9]+'
@@ -543,6 +547,8 @@ step_netbootd() {
 			  compose:
 			    auto_fetch: true
 			    versions: ["$COMPOSE_VERSION"]
+			  cloud_image:
+			    enabled: $CLOUD_IMAGE_ENABLED     # Ubuntu minimal cloud image (fast, VM-only install type)
 
 			# Creates the first login; only used while no operator exists.
 			bootstrap_operator:

@@ -1,0 +1,94 @@
+#!/bin/bash
+# netbootd first-boot verification for an installed Ubuntu cloud image
+# (research R12). Generated per machine; install.sh fills in __ROOT_DISK_ID__
+# before staging it. It reports once, then removes the token and itself.
+set -u
+VERIFY_URL=${NETBOOTD_VERIFY_URL:?NETBOOTD_VERIFY_URL is not set}
+EXPECTED_DISK='__ROOT_DISK_ID__'
+WANT_HOSTNAME={{shq .Hostname}}
+PROD_ADDRESS={{shq .ProdAddress}}
+PROD_GATEWAY={{shq .ProdGateway}}
+{{- if .DataDisk}}
+DATA_MOUNT={{shq .DataMount}}
+DATA_LABEL={{shq .DataLabel}}
+{{- end}}
+{{template "diskid"}}
+
+CHECKS=
+# add NAME OK DETAIL appends one check. The detail is reduced to characters
+# that are safe inside a JSON string (no jq on a minimal cloud image).
+add() {
+	_d=$(printf '%s' "$3" | tr -d '"\\' | tr '\000-\037' ' ' | cut -c1-200)
+	CHECKS="${CHECKS:+$CHECKS,}{\"name\":\"$1\",\"ok\":$2,\"detail\":\"$_d\"}"
+}
+# check NAME DETAIL CMD... records whether CMD succeeds.
+check() {
+	_n=$1 _d=$2
+	shift 2
+	if "$@" >/dev/null 2>&1; then add "$_n" true "$_d"; else add "$_n" false "$_d"; fi
+}
+ssh_listening() { [ -n "$(ss -Hltn 'sport = :22')" ]; }
+firewall_active() { systemctl is-active --quiet nftables && nft list table inet netbootd; }
+root_disk_id() {
+	_src=$(findmnt -no SOURCE /) && _pk=$(lsblk -no PKNAME "$_src" | head -n 1) &&
+		disk_identity "/dev/$_pk"
+}
+prod_address() {
+	ip -o addr show | grep -qF " $PROD_ADDRESS " || return 1
+	[ -z "$PROD_GATEWAY" ] || ip route show default | grep -qF "via $PROD_GATEWAY "
+}
+
+# cloud-init provisioned the system; it is informational, so a "degraded"
+# status (recoverable warnings) still passes and is never a required check.
+CI_STATUS=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p' | head -n 1)
+ok=false
+case "$CI_STATUS" in done|degraded) ok=true;; esac
+add cloud_init_done "$ok" "status=$CI_STATUS"
+
+check ssh_listening "sshd listens on :22" ssh_listening
+check firewall_active "nftables active, table inet netbootd loaded" firewall_active
+check networkd_active "systemd-networkd active" systemctl is-active --quiet systemd-networkd
+GOT_DISK=$(root_disk_id 2>/dev/null || true)
+if [ -n "$GOT_DISK" ] && [ "$GOT_DISK" = "$EXPECTED_DISK" ]; then ok=true; else ok=false; fi
+add root_disk "$ok" "expected=$EXPECTED_DISK got=$GOT_DISK"
+GOT_HOST=$(hostname)
+if [ "$GOT_HOST" = "$WANT_HOSTNAME" ]; then ok=true; else ok=false; fi
+add hostname "$ok" "expected=$WANT_HOSTNAME got=$GOT_HOST"
+if [ -n "$PROD_ADDRESS" ]; then
+	check prod_address "address $PROD_ADDRESS gateway $PROD_GATEWAY" prod_address
+fi
+{{- if .DataDisk}}
+# data_disk_mounted: the data filesystem (label nb-data) is mounted at its
+# folder and backed by a different disk than the root.
+data_mounted() {
+	_src=$(findmnt -no SOURCE "$DATA_MOUNT") || return 1
+	[ "$(lsblk -no LABEL "$_src" 2>/dev/null | head -n 1)" = "$DATA_LABEL" ] || return 1
+	_dp=$(lsblk -no PKNAME "$_src" 2>/dev/null | head -n 1)
+	_rp=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -n 1)
+	[ -n "$_dp" ] && [ "$_dp" != "$_rp" ]
+}
+check data_disk_mounted "data disk at $DATA_MOUNT (label $DATA_LABEL)" data_mounted
+{{- end}}
+{{- if .Packages}}
+# packages: every requested package is installed (US6). A package that could
+# not be installed, e.g. from an unreachable source, is named in the detail.
+_missing=
+for _p in {{range .Packages}}{{shq .}} {{end}}; do
+	dpkg-query -W -f='${Status}' "$_p" 2>/dev/null | grep -q 'install ok installed' || _missing="${_missing:+$_missing }$_p"
+done
+if [ -z "$_missing" ]; then add packages true "all installed"; else add packages false "missing=$_missing"; fi
+{{- end}}
+{{- if .HasCommands}}
+# commands: the first-boot commands all ran. commands.sh writes "ok", or
+# "failed at N" naming the command that stopped the run (US6).
+CMD_RESULT=$(cat /var/lib/netbootd/commands-result 2>/dev/null || echo missing)
+if [ "$CMD_RESULT" = ok ]; then add commands true "all commands ran"; else add commands false "$CMD_RESULT"; fi
+{{- end}}
+
+# Deliver first; only remove the one-time token and this script once the
+# report is accepted, so a failed delivery is retried on the next boot.
+curl -fsS --retry 10 --retry-delay 6 --retry-all-errors --max-time 10 \
+	-H 'Content-Type: application/json' --data-binary "{\"checks\":[$CHECKS]}" "$VERIFY_URL" || exit 1
+mkdir -p /var/lib/netbootd
+touch /var/lib/netbootd/verified
+rm -f /etc/netbootd/verify.env "$0"

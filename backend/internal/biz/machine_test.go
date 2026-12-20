@@ -234,6 +234,18 @@ func (f *fakeSessionRepo) ListInstallingOlderThan(_ context.Context, cutoff time
 	return out, nil
 }
 
+func (f *fakeSessionRepo) SetCloudBootFiles(_ context.Context, id, image, support, live string) error {
+	s, ok := f.byID[id]
+	if !ok {
+		return ErrEntityNotFound
+	}
+	if s.State != SessionActive {
+		return nil
+	}
+	s.ImageVersion, s.SupportID, s.LiveVersion = image, support, live
+	return nil
+}
+
 func (f *fakeSessionRepo) SetVerifying(_ context.Context, id string, at time.Time) error {
 	s, ok := f.byID[id]
 	if !ok {

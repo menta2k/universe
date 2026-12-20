@@ -103,3 +103,23 @@ The root partition grows through cloud-init's `growpart` and `resizefs`. Both ru
 ## R12. Open risk: the real boot
 
 A container can't prove the boot loader, kernel, growth, firewall timing or guest agent. Before the installer is written, one disk built by hand following R5 to R9 is booted in a Proxmox test VM, with BIOS and with UEFI. If it fails, the design is revised first. Steps: [quickstart.md](./quickstart.md), section 1.
+
+**Result (T002, 2026-12-20, Proxmox VE 9.1, image 20261211).** Booted on both
+BIOS and UEFI. The boot loader, kernel, guest agent, cloud-init seed, hardening
+(firewall up before the network), SSH keys-only policy, own identity, data-disk
+mount, the once-only first-boot command and the <300-package goal all held on
+real VMs — R5 to R10 stand. Full results in
+[validation-report.md](./validation-report.md). Two revisions the run calls for,
+neither in the disk layout or growth mechanism (root grows and `resize2fs` fills
+it correctly — verified ~11 GB ext4 on a 12 GB disk):
+
+1. `boot-test.sh` growth thresholds are ~1 GB too strict. Root starts after
+   ~1.05 GB of leading partitions (`/boot` alone is 914 MiB), so the grown root is
+   `disk − ~1.05 GB`, one GB under `SYSTEM_GB − 1`. Fix the thresholds and
+   relocate the GPT backup before the post-resize reboot (a live `qm disk resize`
+   makes `growpart` report `NOCHANGE` for one boot).
+2. `systemd-networkd-wait-online.service` can fail after a reboot on a single-NIC
+   network. The **installer** (US1 harden/network, R9) must keep it from being a
+   failing unit — mask it or set `RequiredForOnline=no` — and `verify.sh` must
+   treat a not-yet-online link as non-fatal, before the US2 "no failed services"
+   checks depend on it.

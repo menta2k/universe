@@ -154,6 +154,28 @@ describe('components/SessionTimeline', () => {
     expect(kept.find('[data-testid="data-wipe-chip"]').exists()).toBe(false)
   })
 
+  it('shows the pinned image version for a cloud-image session', () => {
+    const seed: ProvisioningEvent = {
+      ...event('2026-07-18T10:00:02Z', 'seed_served'),
+      detail: { os_family: 'ubuntu_cloud', image_version: '20261211' },
+    }
+    const wrapper = mountTimeline({
+      session: baseSession({ state: 'verifying', ended_at: null }),
+      timeline: [event('2026-07-18T10:00:01Z', 'ipxe_script'), seed],
+      evidence: {},
+    })
+    expect(wrapper.get('[data-testid="image-version-chip"]').text()).toContain('20261211')
+  })
+
+  it('omits the image-version chip when no event carries one', () => {
+    const wrapper = mountTimeline({
+      session: baseSession(),
+      timeline: [event('2026-07-18T10:00:01Z', 'ipxe_script')],
+      evidence: {},
+    })
+    expect(wrapper.find('[data-testid="image-version-chip"]').exists()).toBe(false)
+  })
+
   it('subscribes to live updates while verifying', () => {
     const wrapper = mountTimeline({
       session: baseSession({ state: 'verifying', ended_at: null }),

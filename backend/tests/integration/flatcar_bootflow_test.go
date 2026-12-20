@@ -62,6 +62,7 @@ func newFlatcarStack(t *testing.T) *flatcarStack {
 		t.Fatalf("seed profile: %v", err)
 	}
 	srv := bootsrv.NewServer("http://192.0.2.1:8082", biz.NewBootFacade(machines, sessions), store,
+		cloudSource{images: data.NewCloudImageRepo(env.Data), store: store},
 		bootsrv.NewTokenStore(env.Data.Valkey, 30*time.Minute), bootsrv.NewOneTimeCredentialMinter(), events, log,
 		bootsrv.BootOptions{FlatcarInstallTimeout: time.Hour, VerifyTimeout: 30 * time.Minute, Prober: okProber{}})
 	ts := httptest.NewServer(srv.Handler())

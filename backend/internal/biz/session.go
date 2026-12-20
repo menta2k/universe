@@ -41,6 +41,11 @@ type Session struct {
 	// DataWipeRequested is the machine's wipe flag, consumed when this
 	// session opened (003): only this session may wipe the data disk.
 	DataWipeRequested bool
+	// Ubuntu cloud image (004): the versions pinned when the boot script was
+	// served, so the files stay fixed for the whole install.
+	ImageVersion string
+	SupportID    string
+	LiveVersion  string
 }
 
 type SessionRepo interface {
@@ -65,6 +70,9 @@ type SessionRepo interface {
 	ListInstallingOlderThan(ctx context.Context, cutoff time.Time) ([]*Session, error)
 	// SetVerifying moves an active session to verifying.
 	SetVerifying(ctx context.Context, id string, at time.Time) error
+	// SetCloudBootFiles pins the Ubuntu cloud-image versions a session booted
+	// with (004); set once when the boot script is served.
+	SetCloudBootFiles(ctx context.Context, id, imageVersion, supportID, liveVersion string) error
 	// ListVerifyingOlderThan returns verifying sessions that entered that
 	// state before the cutoff.
 	ListVerifyingOlderThan(ctx context.Context, cutoff time.Time) ([]*Session, error)
@@ -88,16 +96,17 @@ func NewSessionUsecase(sessions SessionRepo, machines MachineRepo, profiles Prof
 // completes only after first-boot verification, R12); anything else fails
 // it. Idempotent.
 // needsVerify reports whether a successful install moves to verifying
-// (Flatcar) rather than straight to completed.
-func (u *SessionUsecase) needsVerify(ctx context.Context, sess *Session, ok bool) (bool, error) {
+// (Flatcar, Ubuntu cloud image) rather than straight to completed, and the
+// family, so the event can name it.
+func (u *SessionUsecase) needsVerify(ctx context.Context, sess *Session, ok bool) (bool, OSFamily, error) {
 	if !ok || sess.State != SessionActive {
-		return false, nil
+		return false, "", nil
 	}
 	p, err := u.profiles.GetByID(ctx, sess.ProfileID)
 	if err != nil {
-		return false, fmt.Errorf("load profile: %w", err)
+		return false, "", fmt.Errorf("load profile: %w", err)
 	}
-	return p.OSFamily.VerifiesFirstBoot(), nil
+	return p.OSFamily.VerifiesFirstBoot(), p.OSFamily, nil
 }
 
 // InstallReport is the installer callback form. Reason and Found are set by
@@ -145,6 +154,17 @@ func (r InstallReport) evidence() (evidence, detail map[string]any) {
 	return evidence, detail
 }
 
+// checkProvisionNetwork refuses provisioning a cloud-image machine that still
+// carries a raw network_config: the family configures the network through its
+// production fields, never a raw netplan (T044, contracts §5).
+func checkProvisionNetwork(p *Profile, m *Machine) error {
+	if p.OSFamily == OSUbuntuCloud && len(m.NetworkConfig) > 0 {
+		return &ValidationError{Fields: map[string]string{
+			"network_config": "not supported for ubuntu_cloud; set the machine's production network fields instead"}}
+	}
+	return nil
+}
+
 func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID string, rep InstallReport) error {
 	rep = rep.sanitized()
 	status := rep.Status
@@ -158,10 +178,10 @@ func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID string, re
 	}
 
 	ok := status == "ok"
-	if verify, err := u.needsVerify(ctx, sess, ok); err != nil {
+	if verify, fam, err := u.needsVerify(ctx, sess, ok); err != nil {
 		return err
 	} else if verify {
-		return u.startVerifying(ctx, sess, m)
+		return u.startVerifying(ctx, sess, m, fam)
 	}
 	target, machineState, phase := SessionCompleted, StateInstalled, PhaseSessionCompleted
 	if !ok {
@@ -193,15 +213,16 @@ func (u *SessionUsecase) ReportInstall(ctx context.Context, sessionID string, re
 	return nil
 }
 
-// startVerifying records the ok install report of a Flatcar session and waits
-// for its first-boot verification (R12). The machine stays installing.
-func (u *SessionUsecase) startVerifying(ctx context.Context, sess *Session, m *Machine) error {
+// startVerifying records the ok install report of a family that verifies
+// first boot (Flatcar, Ubuntu cloud image) and waits for its first-boot
+// verification (R12). The machine stays installing.
+func (u *SessionUsecase) startVerifying(ctx context.Context, sess *Session, m *Machine, fam OSFamily) error {
 	if err := u.sessions.SetVerifying(ctx, sess.ID, time.Now()); err != nil {
 		return fmt.Errorf("set verifying: %w", err)
 	}
 	u.events.Record(ctx, Event{
 		SessionID: sess.ID, MachineMAC: m.MAC, Phase: PhaseInstallReport, Outcome: OutcomeOK,
-		Detail: map[string]any{"status": "ok", "os_family": string(OSFlatcar), "next": string(SessionVerifying)},
+		Detail: map[string]any{"status": "ok", "os_family": string(fam), "next": string(SessionVerifying)},
 	})
 	u.log.Info("install reported, awaiting first-boot verification", "machine", m.Name, "session", sess.ID)
 	return nil
@@ -233,7 +254,8 @@ var ErrVerifyMalformed = errors.New("verify report is missing required checks")
 const maxVerifyChecks = 32
 
 // requiredChecks lists the checks a host must report (contracts §3.6, and
-// 003 data-model "Required verify checks"). p may be nil (profile deleted).
+// 003 data-model "Required verify checks"). It is the common base plus the
+// additions a family and its options need. p may be nil (profile deleted).
 func requiredChecks(p *Profile, m *Machine) []string {
 	req := []string{"ssh_listening", "firewall_active", "networkd_active", "root_disk", "hostname"}
 	if m.InstallNetwork.Address != "" {
@@ -242,22 +264,39 @@ func requiredChecks(p *Profile, m *Machine) []string {
 	if p == nil {
 		return req
 	}
+	return append(req, familyChecks(p)...)
+}
+
+// familyChecks returns the per-family extra checks on top of the base list.
+func familyChecks(p *Profile) []string {
 	switch p.OSFamily {
-	case OSFlatcar:
 	case OSUbuntu, "":
-		return req
+		return nil
+	case OSUbuntuCloud:
+		var extra []string
+		if p.DataDiskEnabled {
+			extra = append(extra, "data_disk_mounted")
+		}
+		if len(p.Packages) > 0 {
+			extra = append(extra, "packages")
+		}
+		if len(p.LateCommands) > 0 {
+			extra = append(extra, "commands")
+		}
+		return extra
+	case OSFlatcar:
+		extra := []string{"update_conf"}
+		if p.DataDiskEnabled {
+			extra = append(extra, "data_disk_mounted", "docker_on_data_disk")
+		}
+		if p.ComposeVersion != "" {
+			extra = append(extra, "compose_available")
+		}
+		return extra
 	default:
 		// Never reported by any host: a family without its own list cannot pass.
-		return append(req, "unsupported_os_family")
+		return []string{"unsupported_os_family"}
 	}
-	req = append(req, "update_conf")
-	if p.DataDiskEnabled {
-		req = append(req, "data_disk_mounted", "docker_on_data_disk")
-	}
-	if p.ComposeVersion != "" {
-		req = append(req, "compose_available")
-	}
-	return req
 }
 
 // ReportVerify finishes a verifying Flatcar session from its first-boot
@@ -343,6 +382,15 @@ func (u *SessionUsecase) finishVerify(ctx context.Context, sess *Session, m *Mac
 func (u *SessionUsecase) MarkInstallStarted(ctx context.Context, sessionID string) error {
 	if _, err := u.sessions.MarkInstallStarted(ctx, sessionID, time.Now()); err != nil {
 		return fmt.Errorf("mark install started: %w", err)
+	}
+	return nil
+}
+
+// RecordCloudBootFiles pins the Ubuntu cloud-image versions a session booted
+// with (004), when its boot script is served.
+func (u *SessionUsecase) RecordCloudBootFiles(ctx context.Context, sessionID, imageVersion, supportID, liveVersion string) error {
+	if err := u.sessions.SetCloudBootFiles(ctx, sessionID, imageVersion, supportID, liveVersion); err != nil {
+		return fmt.Errorf("record cloud boot files: %w", err)
 	}
 	return nil
 }
