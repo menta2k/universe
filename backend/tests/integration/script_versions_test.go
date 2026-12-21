@@ -24,14 +24,14 @@ func TestScriptVersionResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	v1Hash := addPublished(t, ctx, st, script.ID, []byte("#!/bin/bash\necho v1\n"))
-	v2Hash := addPublished(t, ctx, st, script.ID, []byte("#!/bin/bash\necho v2\n"))
+	v1Hash := addPublished(ctx, t, st, script.ID, []byte("#!/bin/bash\necho v1\n"))
+	v2Hash := addPublished(ctx, t, st, script.ID, []byte("#!/bin/bash\necho v2\n"))
 
 	// Pinned-v1 assignment and a current assignment.
-	mustAssign(t, ctx, st, &biz.Assignment{
+	mustAssign(ctx, t, st, &biz.Assignment{
 		ScriptID: script.ID, TargetKind: biz.TargetHost, TargetID: pinnedHost,
 		VersionMode: biz.VersionPinned, PinnedVersion: 1, RerunRule: biz.RerunOncePerVersion})
-	mustAssign(t, ctx, st, &biz.Assignment{
+	mustAssign(ctx, t, st, &biz.Assignment{
 		ScriptID: script.ID, TargetKind: biz.TargetHost, TargetID: currentHost,
 		VersionMode: biz.VersionCurrent, RerunRule: biz.RerunOncePerVersion})
 
@@ -51,7 +51,7 @@ func TestScriptVersionResolution(t *testing.T) {
 	}
 	exit := 0
 	if _, err := st.uc.ReportResult(ctx, currentHost, biz.RunResult{
-		AssignmentID: assignmentForHost(t, ctx, st, script.ID, currentHost),
+		AssignmentID: assignmentForHost(ctx, t, st, script.ID, currentHost),
 		Name:         "rollout", Version: 2, ContentHash: v2Hash,
 		Outcome: biz.ExecSucceeded, ExitStatus: &exit,
 	}); err != nil {
@@ -60,7 +60,7 @@ func TestScriptVersionResolution(t *testing.T) {
 
 	// Publish v3. The already-run v2 execution is untouched (frozen), and the
 	// current host now sees v3 as its next pending item.
-	addPublished(t, ctx, st, script.ID, []byte("#!/bin/bash\necho v3\n"))
+	addPublished(ctx, t, st, script.ID, []byte("#!/bin/bash\necho v3\n"))
 	runs, _ := st.uc.ListExecutions(ctx, biz.ExecutionFilter{MachineID: currentHost})
 	if len(runs) != 1 || runs[0].Version != 2 {
 		t.Fatalf("current host executions = %+v, want one at v2", runs)
@@ -72,7 +72,7 @@ func TestScriptVersionResolution(t *testing.T) {
 
 // addPublished stores content as the script's next version, publishes it, and
 // returns its content hash.
-func addPublished(t *testing.T, ctx context.Context, st *scriptStack, scriptID string, content []byte) string {
+func addPublished(ctx context.Context, t *testing.T, st *scriptStack, scriptID string, content []byte) string {
 	t.Helper()
 	hash, err := st.blobs.PutScript(ctx, content)
 	if err != nil {
@@ -88,14 +88,14 @@ func addPublished(t *testing.T, ctx context.Context, st *scriptStack, scriptID s
 	return hash
 }
 
-func mustAssign(t *testing.T, ctx context.Context, st *scriptStack, a *biz.Assignment) {
+func mustAssign(ctx context.Context, t *testing.T, st *scriptStack, a *biz.Assignment) {
 	t.Helper()
 	if _, err := st.repo.CreateAssignment(ctx, a); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
 }
 
-func assignmentForHost(t *testing.T, ctx context.Context, st *scriptStack, scriptID, host string) string {
+func assignmentForHost(ctx context.Context, t *testing.T, st *scriptStack, scriptID, host string) string {
 	t.Helper()
 	as, _ := st.repo.ListAssignments(ctx, scriptID)
 	for _, a := range as {

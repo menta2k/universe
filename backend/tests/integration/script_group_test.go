@@ -24,14 +24,14 @@ func TestScriptGroupTargeting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create script: %v", err)
 	}
-	addPublished(t, ctx, st, script.ID, []byte("#!/bin/bash\necho fleet\n"))
+	addPublished(ctx, t, st, script.ID, []byte("#!/bin/bash\necho fleet\n"))
 	group, err := st.uc.CreateGroup(ctx, "webservers", []string{hostA, hostB})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
 
 	// Assign the script to the group (current version).
-	mustAssign(t, ctx, st, &biz.Assignment{
+	mustAssign(ctx, t, st, &biz.Assignment{
 		ScriptID: script.ID, TargetKind: biz.TargetGroup, TargetID: group.ID,
 		VersionMode: biz.VersionCurrent, RerunRule: biz.RerunOncePerVersion})
 

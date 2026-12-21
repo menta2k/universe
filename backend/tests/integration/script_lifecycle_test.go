@@ -30,7 +30,7 @@ func TestScriptLifecycleDelivery(t *testing.T) {
 	if _, err := st.repo.AddVersion(ctx, script.ID, hash, int64(len(content)), ""); err != nil {
 		t.Fatalf("add version: %v", err)
 	}
-	mustAssign(t, ctx, st, &biz.Assignment{
+	mustAssign(ctx, t, st, &biz.Assignment{
 		ScriptID: script.ID, TargetKind: biz.TargetHost, TargetID: host,
 		VersionMode: biz.VersionCurrent, RerunRule: biz.RerunOncePerVersion})
 
@@ -51,7 +51,7 @@ func TestScriptLifecycleDelivery(t *testing.T) {
 	}
 	exit := 0
 	if _, err := st.uc.ReportResult(ctx, host, biz.RunResult{
-		AssignmentID: assignmentForHost(t, ctx, st, script.ID, host),
+		AssignmentID: assignmentForHost(ctx, t, st, script.ID, host),
 		Name:         "greet", Version: 1, ContentHash: hash,
 		Outcome: biz.ExecSucceeded, ExitStatus: &exit,
 	}); err != nil {

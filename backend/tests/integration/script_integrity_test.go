@@ -18,7 +18,7 @@ func TestScriptIntegrityFailureRecorded(t *testing.T) {
 	host := seedMachine(t, env, "52:54:00:de:00:02", "integrity-host")
 	content := []byte("#!/bin/bash\necho hi\n")
 
-	script, hash := st.publishAssigned(t, ctx, "harden-ssh", host, content)
+	script, hash := st.publishAssigned(ctx, t, "harden-ssh", host, content)
 	asg := assignmentOf(t, st, script.ID)
 
 	// Host fetched (marks running), then detected tampered bytes and reports

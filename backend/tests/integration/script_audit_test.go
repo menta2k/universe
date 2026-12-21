@@ -18,7 +18,7 @@ func TestScriptAuditQueries(t *testing.T) {
 	host := seedMachine(t, env, "52:54:00:a1:00:01", "audit-host")
 	content := []byte("#!/bin/bash\nexit 7\n")
 
-	script, hash := st.publishAssigned(t, ctx, "collect-logs", host, content)
+	script, hash := st.publishAssigned(ctx, t, "collect-logs", host, content)
 	assignmentID := assignmentOf(t, st, script.ID)
 
 	// Fetch (marks running) then report a non-zero exit -> failed.
@@ -47,7 +47,7 @@ func TestScriptAuditQueries(t *testing.T) {
 	// host/assignment avoids colliding with the run above under the
 	// (assignment,machine,version) key.
 	host2 := seedMachine(t, env, "52:54:00:a1:00:02", "denied-host")
-	script2, _ := st.publishAssigned(t, ctx, "patch-kernel", host2, content)
+	script2, _ := st.publishAssigned(ctx, t, "patch-kernel", host2, content)
 	if _, err := st.uc.WithdrawVersion(ctx, script2.ID, 1); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}

@@ -35,7 +35,7 @@ func (discard) Write(p []byte) (int, error) { return len(p), nil }
 
 // publishAssigned creates a script, stores content as v1, publishes it, and
 // pins it to the host; it returns the script and its content hash.
-func (s *scriptStack) publishAssigned(t *testing.T, ctx context.Context, name, host string, content []byte) (*biz.Script, string) {
+func (s *scriptStack) publishAssigned(ctx context.Context, t *testing.T, name, host string, content []byte) (*biz.Script, string) {
 	t.Helper()
 	script, err := s.repo.CreateScript(ctx, &biz.Script{Name: name})
 	if err != nil {
@@ -66,7 +66,7 @@ func TestScriptDeliverVerifiedRun(t *testing.T) {
 	host := seedMachine(t, env, "52:54:00:de:00:01", "deliver-host")
 	content := []byte("#!/bin/bash\ntouch /run/universe-ran\n")
 
-	script, hash := st.publishAssigned(t, ctx, "touch-marker", host, content)
+	script, hash := st.publishAssigned(ctx, t, "touch-marker", host, content)
 
 	// Pending resolves the pinned version with the frozen content hash.
 	pending, err := st.uc.PendingForHost(ctx, host)

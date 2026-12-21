@@ -44,7 +44,9 @@ func QCOW2(raw []byte) []byte {
 		if i%2 == 1 {
 			packed := deflate(data)
 			if len(packed) < cluster {
-				sectors := uint64(len(packed)-1) / 512
+				// len(packed) is in [1, cluster) here, so the conversion cannot
+				// overflow uint64.
+				sectors := uint64(len(packed)-1) / 512 // #nosec G115 -- bounded by cluster, non-negative
 				entry = at | sectors<<(62-(clusterBits-8)) | 1<<62
 				data = append(packed, make([]byte, cluster-len(packed))...)
 			}

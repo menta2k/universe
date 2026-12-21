@@ -19,7 +19,7 @@ func TestScriptTimeoutSweep(t *testing.T) {
 	host := seedMachine(t, env, "52:54:00:71:00:01", "timeout-host")
 	content := []byte("#!/bin/bash\nsleep 1\n")
 
-	script, hash := st.publishAssigned(t, ctx, "long-runner", host, content)
+	script, hash := st.publishAssigned(ctx, t, "long-runner", host, content)
 	assignmentID := assignmentOf(t, st, script.ID)
 
 	// Fetch marks the run in flight; the host never reports.
