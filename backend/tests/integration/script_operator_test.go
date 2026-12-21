@@ -35,6 +35,11 @@ func TestScriptOperatorFlow(t *testing.T) {
 		t.Errorf("empty content should be a content validation error, got %v", err)
 	}
 
+	// A version that is not valid shell is refused, and no version is added.
+	if _, err := st.uc.SaveVersion(ctx, s.ID, []byte("#!/bin/bash\nif true; then\n  echo hi\n"), ""); !isValidation(err, "content") {
+		t.Errorf("invalid shell should be a content validation error, got %v", err)
+	}
+
 	// Save an edit → v2 draft.
 	s, err = st.uc.SaveVersion(ctx, s.ID, []byte("#!/bin/bash\n# v2\ntrue\n"), "")
 	if err != nil {

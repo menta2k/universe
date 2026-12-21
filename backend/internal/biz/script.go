@@ -153,6 +153,10 @@ func validateScriptContent(content []byte, maxBytes int64, fields map[string]str
 		fields["content"] = "must not be empty"
 	case maxBytes > 0 && int64(len(content)) > maxBytes:
 		fields["content"] = "exceeds the maximum script size"
+	default:
+		if msg := checkScriptSyntax(content); msg != "" {
+			fields["content"] = msg
+		}
 	}
 }
 
