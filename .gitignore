@@ -50,3 +50,6 @@ frontend/playwright-report/
 
 # Local debug screenshots
 /*.png
+
+# Prod-specific deploy script (kept out of the repo)
+deploy/install-apt.sh
