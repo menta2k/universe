@@ -233,6 +233,17 @@ describe('components/MachineDialog (flatcar lifecycle)', () => {
     )
   })
 
+  it('shows the data disk and wipe fields, without the window, for a cloud image profile', async () => {
+    vi.mocked(listProfiles).mockResolvedValue([
+      flatcarProfile({ os_family: 'ubuntu_cloud', release: 'noble' }),
+    ])
+    await mountEdit({ ...editInitial, data_disk: '' })
+    expect(byTestId('field-data-disk')).not.toBeNull()
+    expect(byTestId('field-wipe-data')).not.toBeNull()
+    expect(byTestId('field-window-override')).toBeNull()
+    expect(byTestId('field-data-disk')?.closest('.v-input')?.textContent).toContain('Required')
+  })
+
   it('hides the lifecycle fields for an Ubuntu profile without lifecycle values', async () => {
     vi.mocked(listProfiles).mockResolvedValue([
       flatcarProfile({ os_family: 'ubuntu', release: 'noble' }),

@@ -63,12 +63,16 @@ const selectedProfile = computed(
   () => profiles.value.find((p) => p.id === form.value.profile_id) ?? null,
 )
 
-/** Shown for Flatcar profiles, and whenever a lifecycle value is already set. */
+/**
+ * Shown for profiles with a data disk (Flatcar and Ubuntu cloud image), and
+ * whenever a lifecycle value is already set.
+ */
 const showLifecycle = computed(() => {
   if (isRegisterUnknown.value) return false
   const lc = form.value.lifecycle
   const hasValues = Boolean(lc.dataDisk || lc.windowStartOverride || lc.wipeDataNextInstall)
-  return hasValues || selectedProfile.value?.os_family === 'flatcar'
+  const family = selectedProfile.value?.os_family
+  return hasValues || family === 'flatcar' || family === 'ubuntu_cloud'
 })
 
 const profileItems = computed(() =>

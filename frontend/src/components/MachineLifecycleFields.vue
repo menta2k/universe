@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Per-machine Flatcar lifecycle fields for the machine dialog (003): the data
- * disk path, the maintenance-window start override and (editing only) the
+ * Per-machine lifecycle fields for the machine dialog (003, 004): the data
+ * disk path, the maintenance-window start override (Flatcar only) and (editing only) the
  * one-shot wipe-on-next-install flag. Stateless: the parent owns the state
  * (v-model), passes field errors via `errors` (keyed data_disk,
  * window_start_override, wipe_data_next_install) and confirms arming the wipe
@@ -35,6 +35,10 @@ const dataDiskHint = computed(() => {
   return 'A stable /dev/disk/by-id/… path. Used only when the profile enables a data disk.'
 })
 
+/** Ubuntu cloud images have no maintenance window; keep a value set earlier visible. */
+const isCloud = computed(() => props.profile?.os_family === 'ubuntu_cloud')
+const showWindow = computed(() => !isCloud.value || Boolean(props.modelValue.windowStartOverride))
+
 const windowHint = computed(() => {
   const window = props.profile ? describeWindow(props.profile) : ''
   if (window) return `Staggers this host's reboots. The profile's window is ${window}.`
@@ -53,7 +57,7 @@ function errorsFor(field: string): readonly string[] {
 <template>
   <div class="text-body-2 text-medium-emphasis mb-2 d-flex align-center ga-1">
     <v-icon icon="mdi-harddisk-plus" size="16" />
-    Flatcar data disk &amp; maintenance
+    {{ isCloud ? 'Data disk' : 'Flatcar data disk &amp; maintenance' }}
   </div>
   <v-text-field
     class="mb-2 text-mono"
@@ -69,6 +73,7 @@ function errorsFor(field: string): readonly string[] {
     @update:model-value="update({ dataDisk: $event })"
   />
   <v-text-field
+    v-if="showWindow"
     class="mb-2 text-mono"
     data-testid="field-window-override"
     :error-messages="errorsFor('window_start_override')"
