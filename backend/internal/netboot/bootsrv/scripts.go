@@ -24,10 +24,19 @@ type ScriptChannel interface {
 	ReportResult(ctx context.Context, machineID string, r biz.RunResult) (*biz.Execution, error)
 }
 
-// WithScripts enables the host-facing script-delivery routes. Called from
+// WithScripts enables the host-facing script-delivery routes and configures the
+// provision-time staging (token lifetime and runner poll interval). Called from
 // wiring only when boot_files.script_repo.enabled is set.
-func (s *Server) WithScripts(c ScriptChannel) *Server {
+func (s *Server) WithScripts(c ScriptChannel, tokenTTL, interval time.Duration) *Server {
+	if tokenTTL <= 0 {
+		tokenTTL = 720 * time.Hour
+	}
+	if interval <= 0 {
+		interval = 10 * time.Minute
+	}
 	s.scripts = c
+	s.scriptTokenTTL = tokenTTL
+	s.scriptInterval = interval
 	return s
 }
 
@@ -43,6 +52,12 @@ func (s *Server) resolveScriptToken(w http.ResponseWriter, r *http.Request) (mac
 			map[string]any{"reason": "invalid or expired script token"})
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return "", false
+	}
+	// Sliding window: a host that keeps checking in keeps its token alive.
+	if s.scriptTokenTTL > 0 {
+		if err := s.tokens.Extend(r.Context(), token, s.scriptTokenTTL); err != nil {
+			s.log.Warn("extend script token failed", "err", err)
+		}
 	}
 	return payload.MachineID, true
 }

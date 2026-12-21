@@ -71,6 +71,23 @@ func TestScriptPendingRoute(t *testing.T) {
 	}
 }
 
+func TestScriptTokenSlidingRefresh(t *testing.T) {
+	ch := &fakeScriptChannel{pending: map[string][]biz.PendingItem{"m1": nil}}
+	s, tokens := scriptTestServer(t, ch)
+	s.scriptTokenTTL = 48 * time.Hour
+	tok := scriptToken(t, tokens, "m1") // issued with a 1h ttl
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boot/scripts/"+tok, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pending status = %d, want 200", rec.Code)
+	}
+	// A check-in refreshes the token's lifetime to the configured window.
+	if got := tokens.get(tok).ttl; got != 48*time.Hour {
+		t.Errorf("token ttl after check-in = %v, want 48h (sliding refresh)", got)
+	}
+}
+
 func TestScriptTokenAuthorization(t *testing.T) {
 	ch := &fakeScriptChannel{}
 	s, tokens := scriptTestServer(t, ch)

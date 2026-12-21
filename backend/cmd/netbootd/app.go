@@ -216,7 +216,9 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 	// Script repository (005): the operator API and host-facing delivery
 	// routes are wired only when configured (Secure by Default).
 	if scriptUC != nil {
-		bootSrv.WithScripts(scriptUC)
+		bootSrv.WithScripts(scriptUC,
+			cfg.BootFiles.ScriptRepo.TokenTTL.Duration(),
+			cfg.BootFiles.ScriptRepo.RunInterval.Duration())
 	}
 
 	return &app{

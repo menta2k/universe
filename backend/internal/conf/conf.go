@@ -147,6 +147,13 @@ type ScriptRepoFiles struct {
 	// ExecutionTimeout bounds how long a pending run may go unreported before
 	// the sweeper marks it timed_out (default 30m).
 	ExecutionTimeout Duration `yaml:"execution_timeout"`
+	// TokenTTL is the lifetime of a provisioned host's long-lived script token;
+	// the host-channel refreshes it on each check-in, so a host that polls
+	// within the window keeps its token (default 720h = 30 days).
+	TokenTTL Duration `yaml:"token_ttl"`
+	// RunInterval is how often the staged runner polls for pending scripts
+	// (default 10m).
+	RunInterval Duration `yaml:"run_interval"`
 }
 
 // CloudImageFiles configures mirroring the Ubuntu minimal cloud image, the
@@ -305,6 +312,12 @@ func applyDefaults(c *Config) {
 	if c.BootFiles.ScriptRepo.ExecutionTimeout == "" {
 		c.BootFiles.ScriptRepo.ExecutionTimeout = Duration("30m")
 	}
+	if c.BootFiles.ScriptRepo.TokenTTL == "" {
+		c.BootFiles.ScriptRepo.TokenTTL = Duration("720h")
+	}
+	if c.BootFiles.ScriptRepo.RunInterval == "" {
+		c.BootFiles.ScriptRepo.RunInterval = Duration("10m")
+	}
 }
 
 func validate(c *Config) error {
@@ -416,11 +429,21 @@ func validateScriptRepo(s ScriptRepoFiles) []error {
 	if s.MaxScriptBytes < 0 {
 		errs = append(errs, errors.New("boot_files.script_repo.max_script_bytes must not be negative"))
 	}
-	if d := string(s.ExecutionTimeout); d != "" {
-		if v, err := time.ParseDuration(d); err != nil {
-			errs = append(errs, fmt.Errorf("boot_files.script_repo.execution_timeout: %w", err))
+	for _, d := range []struct {
+		name string
+		val  Duration
+	}{
+		{"execution_timeout", s.ExecutionTimeout},
+		{"token_ttl", s.TokenTTL},
+		{"run_interval", s.RunInterval},
+	} {
+		if d.val == "" {
+			continue
+		}
+		if v, err := time.ParseDuration(string(d.val)); err != nil {
+			errs = append(errs, fmt.Errorf("boot_files.script_repo.%s: %w", d.name, err))
 		} else if v <= 0 {
-			errs = append(errs, errors.New("boot_files.script_repo.execution_timeout must be positive"))
+			errs = append(errs, fmt.Errorf("boot_files.script_repo.%s must be positive", d.name))
 		}
 	}
 	return errs

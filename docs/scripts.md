@@ -22,6 +22,8 @@ boot_files:
     enabled: true
     max_script_bytes: 1048576   # reject larger scripts (default 1 MiB)
     execution_timeout: "30m"    # a fetched-but-unreported run is swept to timed_out
+    token_ttl: "720h"           # host script-token lifetime; refreshed on each check-in
+    run_interval: "10m"         # how often the staged runner polls
 ```
 
 On the Proxmox installer, pass `SCRIPT_REPO=1` to
@@ -133,15 +135,22 @@ a finished item is never re-run after a crash mid-cycle.
 The runner is rendered server-side (`internal/netboot/scriptrun`) as four files
 staged on the installed host: the runner script, an env file holding the host's
 long-lived script token (mode 0600), and a systemd service + timer that polls on
-an interval. `scriptrun.RenderStaging` emits those files plus the enable
-commands; `Staging.CloudInitWriteFiles` renders them as cloud-init `write_files`
-for a provision path to inject.
+an interval.
 
-> **Provision wiring (operator step).** Staging the runner into a host's
-> first boot — writing the four files and minting that host's long-lived script
-> token — is wired per OS family in the provision path. Validate it on a real
-> host (Proxmox) as part of the release: confirm the host polls, runs an
-> assigned script, and the run appears in the audit.
+**Ubuntu cloud-image** provisioning stages the runner automatically: when the
+feature is enabled, the install flow mints a per-host `script` token (lifetime
+`token_ttl`), writes the four files into the installed system, and enables the
+timer. The token identifies only the machine and is refreshed on every check-in
+(a sliding window), so a host that keeps polling keeps its token; a host offline
+longer than `token_ttl` loses it and must be re-provisioned. The runner reaches
+the boot server at the same production-reachable base first-boot verification
+uses.
+
+> **Other OS families.** Flatcar and the Ubuntu autoinstall path do not yet
+> stage the runner at provision; for those, stage it out of band (the
+> `scriptrun.RenderStaging` / `Staging.CloudInitWriteFiles` helpers emit the
+> files + enable commands for a provision path to inject). Validate the
+> cloud-image path on a real host (Proxmox) as part of the release.
 
 ## See also
 

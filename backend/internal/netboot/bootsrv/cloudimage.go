@@ -142,6 +142,10 @@ func (s *Server) renderCloudImageIgnition(ctx context.Context, token string, p *
 	if err != nil {
 		return "", fmt.Errorf("support set: %w", err)
 	}
+	// Mint the first-boot verify token and the long-lived script token once, on
+	// the first Ignition fetch, and persist them in the payload so Ignition
+	// retries reuse the same tokens (one host, one script token).
+	dirty := false
 	if p.VerifyToken == "" {
 		vt, err := s.tokens.IssueTTL(ctx, SeedPayload{
 			SessionID: p.SessionID, MachineID: p.MachineID, OSFamily: string(biz.OSUbuntuCloud), Purpose: PurposeVerify,
@@ -150,11 +154,24 @@ func (s *Server) renderCloudImageIgnition(ctx context.Context, token string, p *
 			return "", err
 		}
 		p.VerifyToken = vt
+		dirty = true
+	}
+	if s.scripts != nil && p.ScriptToken == "" {
+		st, err := s.tokens.IssueTTL(ctx, SeedPayload{
+			MachineID: p.MachineID, OSFamily: string(biz.OSUbuntuCloud), Purpose: PurposeScript,
+		}, s.scriptTokenTTL)
+		if err != nil {
+			return "", err
+		}
+		p.ScriptToken = st
+		dirty = true
+	}
+	if dirty {
 		if err := s.tokens.Update(ctx, token, *p); err != nil {
 			return "", err
 		}
 	}
-	return cloudimage.RenderInstall(cloudimage.InstallInput{
+	in := cloudimage.InstallInput{
 		Seed:          cloudimage.Input{SessionID: dec.Session.ID, Machine: dec.Machine, Profile: dec.Profile},
 		BootURL:       s.externalURL,
 		VerifyURL:     s.opts.VerifyURL,
@@ -166,7 +183,14 @@ func (s *Server) renderCloudImageIgnition(ctx context.Context, token string, p *
 		SupportID:     p.SupportID,
 		SupportSHA256: support.SHA256,
 		DataWipe:      p.DataWipe,
-	})
+	}
+	// Stage the script runner on the installed host (005): it polls the boot
+	// server (production-reachable base, as verification uses) with its token.
+	if p.ScriptToken != "" {
+		in.ScriptToken = p.ScriptToken
+		in.ScriptInterval = s.scriptInterval
+	}
+	return cloudimage.RenderInstall(in)
 }
 
 // cloudMirror serves a cloud-image file with HTTP range support.

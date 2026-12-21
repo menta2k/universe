@@ -64,6 +64,11 @@ type Server struct {
 	// scripts delivers the script repository to hosts (005); nil disables the
 	// routes entirely (Secure by Default).
 	scripts ScriptChannel
+	// scriptTokenTTL is the lifetime of a host's long-lived script token (also
+	// the sliding window the host-channel refreshes on each check-in);
+	// scriptInterval is how often the staged runner polls.
+	scriptTokenTTL time.Duration
+	scriptInterval time.Duration
 }
 
 // BootOptions selects how the installer's root filesystem is delivered.

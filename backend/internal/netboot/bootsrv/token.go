@@ -30,6 +30,10 @@ type SeedPayload struct {
 	// VerifyToken is the verify token issued for this install, reused on
 	// Ignition retries (research R12).
 	VerifyToken string `json:"verify_token,omitempty"`
+	// ScriptToken is the long-lived PurposeScript token minted for this host at
+	// provision, staged into the installed system's runner; reused on Ignition
+	// retries so one host keeps one token (005).
+	ScriptToken string `json:"script_token,omitempty"`
 	// DataWipe carries the session's one-shot data-disk wipe (003) so the
 	// renderer needs no database read.
 	DataWipe bool `json:"data_wipe,omitempty"`
