@@ -301,11 +301,25 @@ func execScript(name string, data any) (string, error) {
 	return b.String(), nil
 }
 
+// firstBootDeps replaces systemd's default dependencies for the first-boot
+// units. Both run after cloud-init, and cloud-init.target and cloud-final.service
+// are ordered after multi-user.target. With the default dependencies,
+// multi-user.target is also ordered after every unit it wants, so the three form
+// a cycle, and systemd breaks it at boot by silently dropping the netbootd unit.
+// DefaultDependencies=no removes that implicit ordering; the lines below restore
+// the rest of the defaults.
+const firstBootDeps = `DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target basic.target
+Conflicts=shutdown.target
+Before=shutdown.target
+`
+
 // verifyUnit runs verify.sh once on the installed system, after the network is
 // up, unless a prior run already succeeded.
 const verifyUnit = `[Unit]
 Description=netbootd first-boot verification
-Wants=network-online.target
+` + firstBootDeps + `Wants=network-online.target
 After=network-online.target sshd.service nftables.service systemd-networkd.service cloud-init.target
 ConditionPathExists=!/var/lib/netbootd/verified
 ConditionPathExists=/opt/netbootd/verify.sh
@@ -324,7 +338,7 @@ WantedBy=multi-user.target
 // installed packages and before verification, so a failing command is caught.
 const commandsUnit = `[Unit]
 Description=netbootd first-boot commands
-Wants=network-online.target
+` + firstBootDeps + `Wants=network-online.target
 After=network-online.target cloud-final.service
 Before=netbootd-verify.service
 ConditionPathExists=/opt/netbootd/commands.sh

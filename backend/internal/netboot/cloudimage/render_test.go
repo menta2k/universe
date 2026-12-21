@@ -259,3 +259,24 @@ func TestCommandsScript(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstBootUnitsAvoidOrderingCycle guards against a boot-time ordering
+// cycle: cloud-init.target and cloud-final.service are ordered after
+// multi-user.target, so a unit wanted by multi-user.target and ordered after
+// them must not keep the default dependencies, or systemd silently drops it.
+func TestFirstBootUnitsAvoidOrderingCycle(t *testing.T) {
+	for name, unit := range map[string]string{"verify": verifyUnit, "commands": commandsUnit} {
+		for _, want := range []string{
+			"DefaultDependencies=no\n",
+			"Requires=sysinit.target\n",
+			"After=sysinit.target basic.target\n",
+			"Conflicts=shutdown.target\n",
+			"Before=shutdown.target\n",
+			"WantedBy=multi-user.target\n",
+		} {
+			if !strings.Contains(unit, want) {
+				t.Errorf("%s unit lacks %q:\n%s", name, want, unit)
+			}
+		}
+	}
+}
