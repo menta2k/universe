@@ -41,6 +41,11 @@ export const router = createRouter({
           component: () => import('../pages/BootFilesPage.vue'),
         },
         {
+          path: 'scripts',
+          name: 'scripts',
+          component: () => import('../pages/ScriptsPage.vue'),
+        },
+        {
           path: 'sessions',
           name: 'sessions',
           component: () => import('../pages/SessionsPage.vue'),

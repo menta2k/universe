@@ -17,6 +17,7 @@ const navItems: readonly NavItem[] = [
   { title: 'Profiles', icon: 'mdi-file-cog-outline', to: '/profiles' },
   { title: 'DHCP', icon: 'mdi-ip-network-outline', to: '/dhcp' },
   { title: 'Boot Files', icon: 'mdi-file-download-outline', to: '/bootfiles' },
+  { title: 'Scripts', icon: 'mdi-script-text-outline', to: '/scripts' },
   { title: 'Sessions', icon: 'mdi-progress-clock', to: '/sessions' },
 ]
 
