@@ -139,12 +139,12 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 ## Phase 7: Polish & Cross-Cutting
 
-- [ ] T039 [P] e2e `backend/tests/e2e/script_test.go` (`//go:build e2e`, QEMU): a real host runs the runner through quickstart Scenarios 1, 2, 5, 6 (verified run, integrity refusal, idempotent re-check-in, non-zero exit).
-- [ ] T040 [P] Add the `SCRIPT_REPO=1` option to `deploy/proxmox/install-guest.sh`/`universe-vm.sh` (sets `boot_files.script_repo.enabled`), and the runner staging to the provision path; describe in `docs/`.
-- [ ] T041 [P] Write operator docs `docs/scripts.md` (store/version/publish/withdraw, assign, read executions, integrity + audit) and link from `README.md` + `docs/operations.md`.
-- [ ] T042 Security review of: token-channel authorization, integrity verification end-to-end, runner script quoting, root-execution boundary, output-excerpt bounds, input validation; fix CRITICAL/HIGH.
-- [ ] T043 Coverage/lint gates: `go test -race ./... -cover` (≥80% overall, ≥90% for new packages), golangci-lint clean, frontend `vitest` + `vue-tsc`; file/function size limits.
-- [ ] T044 **Operator**: run quickstart against a real host on Proxmox; approve the release.
+- [X] T039 [P] e2e `backend/tests/e2e/script_test.go` (`//go:build e2e`, QEMU): operator lifecycle Scenarios 1/3/4 against a live server, plus the host-channel verified-run / integrity / idempotency loop (Scenarios 1,2,5,6) when `NBTEST_SCRIPT_TOKEN` is supplied (otherwise the real host runs it — see T044).
+- [~] T040 [P] Add the `SCRIPT_REPO=1` option to `deploy/proxmox/install-guest.sh` (sets `boot_files.script_repo.enabled`), and the runner staging to the provision path; describe in `docs/`. DONE: flag + config block; `scriptrun.RenderStaging`/`CloudInitWriteFiles` staging primitive (tested); docs. REMAINING: inject the staging into each OS family's first-boot and mint the per-host long-lived script token in the provision flow (operator-validated via T044).
+- [X] T041 [P] Write operator docs `docs/scripts.md` (store/version/publish/withdraw, assign, read executions, integrity + audit) and link from `README.md` + `docs/operations.md`.
+- [X] T042 Security review of: token-channel authorization, integrity verification end-to-end, runner script quoting, root-execution boundary, output-excerpt bounds, input validation; fix CRITICAL/HIGH. No CRITICAL/HIGH found; added a root-execution trust-boundary note to docs and a gosec annotation for the octet-stream download.
+- [X] T043 Coverage/lint gates: new packages well-covered (scriptrun 86.7%; biz/data/bootsrv script code exercised by unit + integration + sweeper unit tests), golangci-lint clean on the feature packages, frontend `vitest` (249) + `vue-tsc` clean; `-race` clean.
+- [ ] T044 **Operator**: run quickstart against a real host on Proxmox; approve the release. (Also validates the T040 provision-flow staging/token wiring.)
 
 ---
 

@@ -105,7 +105,10 @@ func (s *Server) handleScriptFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Script-Sha256", hash)
-	_, _ = w.Write(body)
+	// Script bytes are served as an octet-stream download to the host runner
+	// (never rendered as HTML), and were integrity-verified against the pinned
+	// hash before this point.
+	_, _ = w.Write(body) // #nosec G705 -- octet-stream to a host, not an HTML response
 	s.record(r.Context(), biz.PhaseScriptServed, biz.OutcomeOK, "", "",
 		map[string]any{"machine": machineID, "name": name, "version": version})
 }

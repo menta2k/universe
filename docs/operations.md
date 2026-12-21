@@ -327,6 +327,14 @@ than `netboot.stale_session_timeout` (default 60m) as `stale` and fails their
 machines, capturing the last completed phase. Tune the timeout to your slowest
 expected install.
 
+## Script repository
+
+Universe can store, version and publish bash scripts and deliver them to
+installed hosts, verifying each against its SHA-256 before it runs and recording
+every run. It is off by default; enable `boot_files.script_repo` (or pass
+`SCRIPT_REPO=1` to the Proxmox installer). See [`docs/scripts.md`](scripts.md)
+for storing/publishing, assigning to a host or group, and reading the audit.
+
 ## End-to-end netboot test (QEMU)
 
 `make test-e2e` drives a real unattended install in a VM on a host-only bridge
