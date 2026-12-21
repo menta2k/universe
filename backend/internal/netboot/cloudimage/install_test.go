@@ -157,6 +157,12 @@ printf '%s' "`+imageBytes+`"; exit "${STUB_CURL_RC:-0}"`)
 	stub(t, bin, "chattr", `exit 0`)
 	stub(t, bin, "udevadm", `[ "$1" = info ] && echo "ID_SERIAL=${STUB_DISK_SERIAL:-testserial}"; exit 0`)
 	stub(t, bin, "mount", `exit "${STUB_MOUNT_RC:-0}"`)
+	// readlink -f: STUB_LINKS="link=target;link2=target2" resolves the listed
+	// paths like udev's /dev/disk/by-id links; anything else uses the real tool.
+	stub(t, bin, "readlink", `last=; for a in "$@"; do last=$a; done
+IFS=';'; for m in ${STUB_LINKS:-}; do [ "${m%%=*}" = "$last" ] && { printf '%s\n' "${m#*=}"; exit 0; }; done
+for p in /usr/bin/readlink /bin/readlink; do [ -x "$p" ] && exec "$p" "$@"; done
+exit 127`)
 	stub(t, bin, "umount", `exit 0`)
 	stub(t, bin, "sync", `exit 0`)
 	stub(t, bin, "install", `exit "${STUB_INSTALL_RC:-0}"`)
@@ -272,6 +278,29 @@ func TestInstallByIDNotAmbiguous(t *testing.T) {
 		t.Errorf("report = %q, want status=ok", r.report)
 	}
 	assertOnlyDisk(t, r.log, "/dev/disk/by-id/scsi-xyz")
+}
+
+// A by-id path that ends in a digit (Proxmox: …drive-scsi0) is resolved to the
+// kernel's name, so the root partition is /dev/sda1, not "…drive-scsi0p1".
+func TestInstallByIDEndingInDigit(t *testing.T) {
+	const disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0"
+	mut := func(in *InstallInput) { in.Seed.Profile.InstallDisk = disk }
+	r := runInstall(t, renderInstall(t, mut), "STUB_NDISKS=2", "STUB_LINKS="+disk+"=/dev/sda")
+	if r.err != nil || !strings.Contains(r.report, "status=ok") {
+		t.Fatalf("install failed: %v, report %q\n%s", r.err, r.report, r.out)
+	}
+	mounted := false
+	for _, l := range r.log {
+		if strings.HasPrefix(l, "mount /dev/sda1 ") {
+			mounted = true
+		}
+		if strings.Contains(l, "drive-scsi0p1") {
+			t.Errorf("partition name built from the link: %q", l)
+		}
+	}
+	if !mounted {
+		t.Errorf("root partition /dev/sda1 not mounted; log:\n%s", strings.Join(r.log, "\n"))
+	}
 }
 
 // dataInstall renders an install with the data disk enabled; dataDisk is the

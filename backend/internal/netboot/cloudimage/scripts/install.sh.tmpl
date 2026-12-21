@@ -52,7 +52,11 @@ partdev() { case "$1" in *[0-9]) printf '%sp%s' "$1" "$2";; *) printf '%s%s' "$1
 # --- checks: nothing is written to any disk until all of them pass ----------
 # lsblk, not "[ -b ]", decides that the disk exists and is a whole disk, so
 # both sides use the same view the data-disk preflight does.
-dev=$DISK
+# Work on the kernel's name (/dev/sda): partitions are then sda1 or nvme0n1p1.
+# A /dev/disk/by-id path can end in a digit (…drive-scsi0), and its partitions
+# are "-part1", so the name must not be built from the link itself.
+dev=$(readlink -f -- "$DISK" 2>/dev/null || true)
+[ -n "$dev" ] || dev=$DISK
 type=$(lsblk -ndo TYPE "$dev" 2>/dev/null) || fail install_disk_missing "$DISK"
 [ "$type" = disk ] || fail install_disk_missing "$DISK is not a whole disk ($type)"
 
