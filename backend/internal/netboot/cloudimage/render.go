@@ -8,8 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/menta2k/universe/backend/internal/biz"
+	"github.com/menta2k/universe/backend/internal/netboot/scriptrun"
 	"github.com/menta2k/universe/backend/internal/netboot/shellkit"
 )
 
@@ -65,6 +67,11 @@ type InstallInput struct {
 	SupportSHA256 string // sha256 of the support tar, required with SupportID
 	DiskBytes     int64  // smallest acceptable install disk
 	DataWipe      bool   // this session consumed the machine's one-shot wipe flag
+	// ScriptToken is the installed host's long-lived script-runner token (005);
+	// when set, the runner is staged and its timer enabled. ScriptInterval is
+	// the poll interval (zero uses the runner default).
+	ScriptToken    string
+	ScriptInterval time.Duration
 }
 
 func (in InstallInput) bootURL() string { return strings.TrimRight(in.BootURL, "/") }
@@ -148,6 +155,21 @@ func RenderInstall(in InstallInput) (string, error) {
 			placed{Path: commandsScriptPath, Mode: 0o700, Content: cmds},
 			placed{Path: commandsUnitPath, Mode: 0o644, Content: commandsUnit})
 	}
+	// Script repository runner (005): stage the four runner files so the
+	// installed host polls for, verifies and runs its assigned scripts. The
+	// runner reaches the boot server at the production-reachable base (the same
+	// base first-boot verification posts to).
+	if in.ScriptToken != "" {
+		runnerFiles, err := scriptrun.Render(scriptrun.Input{
+			BootURL: in.verifyBase(), Token: in.ScriptToken, Interval: in.ScriptInterval,
+		})
+		if err != nil {
+			return "", fmt.Errorf("render cloud-image install: stage script runner: %w", err)
+		}
+		for _, f := range runnerFiles {
+			placedFiles = append(placedFiles, placed{Path: f.Path, Mode: f.Mode, Content: f.Content})
+		}
+	}
 
 	script, err := execScript("install.sh.tmpl", in.installVars(placedFiles))
 	if err != nil {
@@ -189,6 +211,9 @@ func (in InstallInput) installVars(placedFiles []placed) map[string]any {
 	}
 	if in.hasCommands() {
 		enable = append(enable, commandsUnitName)
+	}
+	if in.ScriptToken != "" {
+		enable = append(enable, scriptrun.TimerName)
 	}
 	v := map[string]any{
 		"ReportURL":         in.bootURL() + "/boot/report/" + in.Token,

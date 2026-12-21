@@ -30,6 +30,10 @@ type SeedPayload struct {
 	// VerifyToken is the verify token issued for this install, reused on
 	// Ignition retries (research R12).
 	VerifyToken string `json:"verify_token,omitempty"`
+	// ScriptToken is the long-lived PurposeScript token minted for this host at
+	// provision, staged into the installed system's runner; reused on Ignition
+	// retries so one host keeps one token (005).
+	ScriptToken string `json:"script_token,omitempty"`
 	// DataWipe carries the session's one-shot data-disk wipe (003) so the
 	// renderer needs no database read.
 	DataWipe bool `json:"data_wipe,omitempty"`
@@ -45,11 +49,18 @@ type SeedPayload struct {
 const (
 	PurposeInstall = "install"
 	PurposeVerify  = "verify"
+	// PurposeScript authorizes an installed host's script runner to pull,
+	// fetch and report its assigned scripts (005). Unlike an install token it
+	// is long-lived (the host keeps checking in) and identifies the machine.
+	PurposeScript = "script"
 )
 
 // IsInstall reports whether the token authorizes the install path (seed,
 // Ignition, report); legacy payloads have no purpose and are install tokens.
 func (p *SeedPayload) IsInstall() bool { return p.Purpose == "" || p.Purpose == PurposeInstall }
+
+// IsScript reports whether the token authorizes the script-runner channel.
+func (p *SeedPayload) IsScript() bool { return p.Purpose == PurposeScript }
 
 // Tokens is the token store the boot server uses (Valkey in production).
 type Tokens interface {

@@ -43,6 +43,7 @@ type app struct {
 	bootSrv    *bootsrv.Server
 	dhcpCtl    *dhcp.Controller
 	sweeper    *biz.SessionSweeper
+	scriptSwp  *biz.ScriptSweeper
 	streamer   *server.EventStreamer
 	dhcpConfig *biz.DhcpConfigUsecase
 	bootFiles  *bootfiles.Fetcher
@@ -136,6 +137,25 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		return nil, nil, fmt.Errorf("bootstrap operator: %w", err)
 	}
 
+	// Script repository (005): built once and shared by the operator HTTP API
+	// and the host-facing bootsrv channel; nil when the feature is disabled.
+	var scriptUC *biz.ScriptUsecase
+	var scriptSvc *service.ScriptService
+	var scriptSwp *biz.ScriptSweeper
+	if cfg.BootFiles.ScriptRepo.Enabled {
+		scriptRepo := data.NewScriptRepo(d)
+		scriptBlobs, blobErr := data.NewScriptBlobStore(
+			filepath.Join(cfg.Artifacts.Root, "scripts"), cfg.BootFiles.ScriptRepo.MaxScriptBytes)
+		if blobErr != nil {
+			cleanup()
+			return nil, nil, fmt.Errorf("script blob store: %w", blobErr)
+		}
+		scriptUC = biz.NewScriptUsecase(scriptRepo, scriptRepo, scriptRepo, scriptRepo, scriptBlobs,
+			machineRepo, cfg.BootFiles.ScriptRepo.MaxScriptBytes, log)
+		scriptSvc = service.NewScriptService(scriptUC)
+		scriptSwp = biz.NewScriptSweeper(scriptRepo, cfg.BootFiles.ScriptRepo.ExecutionTimeout.Duration(), log)
+	}
+
 	// service layer
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
@@ -157,6 +177,11 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		func(s *khttp.Server) { v1.RegisterDhcpServiceHTTPServer(s, dhcpSvc) },
 		func(s *khttp.Server) { v1.RegisterSessionServiceHTTPServer(s, sessionSvc) },
 		func(s *khttp.Server) { s.HandleFunc("/api/v1/events/stream", streamer.ServeHTTP) },
+		func(s *khttp.Server) {
+			if scriptSvc != nil {
+				scriptSvc.RegisterHTTP(s)
+			}
+		},
 	)
 	grpcSrv := server.NewGRPCServer(cfg, log, operators, events,
 		func(s *kgrpc.Server) { v1.RegisterAuthServiceServer(s, authSvc) },
@@ -188,10 +213,18 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		cloudImageSource{images: cloudImages, store: artifactStore},
 		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootOptions(cfg, nfsExportRoot, composeMedia))
 
+	// Script repository (005): the operator API and host-facing delivery
+	// routes are wired only when configured (Secure by Default).
+	if scriptUC != nil {
+		bootSrv.WithScripts(scriptUC,
+			cfg.BootFiles.ScriptRepo.TokenTTL.Duration(),
+			cfg.BootFiles.ScriptRepo.RunInterval.Duration())
+	}
+
 	return &app{
 		cfg: cfg, log: log,
 		httpSrv: httpSrv, grpcSrv: grpcSrv, tftpSrv: tftpSrv, bootSrv: bootSrv,
-		dhcpCtl: dhcpCtl, sweeper: sweeper, streamer: streamer, dhcpConfig: dhcpConfig,
+		dhcpCtl: dhcpCtl, sweeper: sweeper, scriptSwp: scriptSwp, streamer: streamer, dhcpConfig: dhcpConfig,
 		bootFiles: bootFileFetcher, flatcar: flatcarFetcher, compose: composeFetcher, cloudImage: cloudFetcher,
 		nfsSrv: nfsSrv, artifacts: artifactStore, nfsDir: nfsDir,
 		nfsReleases: configuredReleases(cfg),
@@ -288,6 +321,13 @@ func (a *app) start(ctx context.Context, g *errgroup.Group) {
 	g.Go(func() error {
 		return a.sweeper.Run(ctx)
 	})
+
+	// Timed-out script-run sweeper (005 FR-013); only when the feature is on.
+	if a.scriptSwp != nil {
+		g.Go(func() error {
+			return a.scriptSwp.Run(ctx)
+		})
+	}
 
 	a.startMediaAutoFetch(ctx, g)
 

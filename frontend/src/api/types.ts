@@ -255,3 +255,77 @@ export interface ProvisioningEvent {
   readonly outcome: EventOutcome
   readonly detail: Record<string, unknown>
 }
+
+// ---------------------------------------------------------------------------
+// Script repository (005)
+// ---------------------------------------------------------------------------
+
+export type ScriptVersionState = 'draft' | 'published' | 'withdrawn'
+
+export type AssignmentTargetKind = 'host' | 'group'
+
+export type AssignmentVersionMode = 'pinned' | 'current'
+
+export type AssignmentRerunRule = 'once_per_version' | 'once'
+
+export type ExecutionOutcome =
+  'running' | 'succeeded' | 'failed' | 'timed_out' | 'integrity_failed' | 'denied'
+
+export interface ScriptVersion {
+  readonly version: number
+  readonly state: ScriptVersionState
+  readonly content_hash: string
+  readonly size_bytes: number
+  readonly created_by: string
+  readonly created_at: string
+  readonly published_at: string | null
+  readonly withdrawn_at: string | null
+}
+
+export interface Script {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly owner: string
+  readonly current_version: number
+  readonly versions: readonly ScriptVersion[]
+  readonly created_at: string
+  readonly updated_at: string
+}
+
+export interface Assignment {
+  readonly id: string
+  readonly script_id: string
+  readonly target_kind: AssignmentTargetKind
+  readonly target_id: string
+  readonly version_mode: AssignmentVersionMode
+  readonly pinned_version: number | null
+  readonly rerun_rule: AssignmentRerunRule
+  readonly created_at: string
+  readonly revoked_at: string | null
+}
+
+export interface Execution {
+  readonly id: string
+  readonly assignment_id: string
+  readonly machine_id: string
+  readonly script_id: string
+  readonly script_name: string
+  readonly version: number
+  readonly content_hash: string
+  readonly outcome: ExecutionOutcome
+  readonly exit_status: number | null
+  readonly output_excerpt: string
+  readonly started_at: string | null
+  readonly finished_at: string | null
+  readonly reported_at: string | null
+  readonly created_at: string
+}
+
+export interface HostGroup {
+  readonly id: string
+  readonly name: string
+  readonly members: readonly string[]
+  readonly created_at: string
+  readonly updated_at: string
+}

@@ -40,6 +40,11 @@ const (
 	PhaseDataWipeArmed Phase = "data_wipe_armed"
 	// PhaseDataWipeConsumed records a session consuming that wipe (003).
 	PhaseDataWipeConsumed Phase = "data_wipe_consumed"
+	// PhaseScriptServed records a host-facing script-delivery request: pending
+	// resolution or a byte fetch, OK or denied (005).
+	PhaseScriptServed Phase = "script_served"
+	// PhaseScriptResult records a host reporting a script run's outcome (005).
+	PhaseScriptResult Phase = "script_result"
 )
 
 // Outcome is the result of an event (event_outcome enum in SQL).
@@ -59,6 +64,7 @@ var validPhases = map[Phase]bool{
 	PhaseSessionStale: true, PhaseUnknownMachine: true, PhaseForeignDHCP: true,
 	PhaseConfigChange: true, PhaseMediaVerify: true, PhaseVerifyReport: true,
 	PhaseDataWipeArmed: true, PhaseDataWipeConsumed: true, PhaseMediaPrepare: true,
+	PhaseScriptServed: true, PhaseScriptResult: true,
 }
 
 type actorCtxKey struct{}

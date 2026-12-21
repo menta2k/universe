@@ -125,3 +125,6 @@ Nebraska update server (Docker).
 [`docs/cloud-image.md`](docs/cloud-image.md) explains the Ubuntu cloud-image
 install type: when to use it, Proxmox VM settings, the data disk, and failure
 reasons.
+[`docs/scripts.md`](docs/scripts.md) covers the script repository: store,
+version, publish, assign (to a host or group), and audit integrity-verified
+runs on installed hosts.

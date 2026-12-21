@@ -1,0 +1,10 @@
+[Unit]
+Description=netbootd script runner timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{.IntervalSec}}s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

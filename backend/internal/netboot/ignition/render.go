@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/menta2k/universe/backend/internal/biz"
 	"github.com/menta2k/universe/backend/internal/netboot/shellkit"
@@ -52,6 +53,11 @@ type Input struct {
 	DataWipe        bool   // this session wipes the data disk (token payload)
 	UpdateServerURL string // configured internal update server; "" = none
 	ComposeSHA256   string // pinned hash of Profile.ComposeVersion's sysext
+	// ScriptToken is the installed host's long-lived script-runner token (005);
+	// when set, the runner is staged and its timer enabled. ScriptInterval is
+	// the poll interval (zero uses the runner default).
+	ScriptToken    string
+	ScriptInterval time.Duration
 }
 
 func (in Input) bootURL() string { return strings.TrimRight(in.BootURL, "/") }
@@ -224,11 +230,23 @@ func renderTarget(in Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	storageFiles := append(files, life.files...)
+	units := append(append(hardUnits, verifyUnitDef), life.units...)
+	// Script repository runner (005): stage it so the installed host polls for,
+	// verifies and runs its assigned scripts.
+	if in.ScriptToken != "" {
+		scriptFiles, scriptUnits, err := scriptStaging(in)
+		if err != nil {
+			return "", err
+		}
+		storageFiles = append(storageFiles, scriptFiles...)
+		units = append(units, scriptUnits...)
+	}
 	doc := butaneDoc{
 		Passwd: &passwd{Users: []user{targetUser(in.Profile)}},
-		Storage: &storage{Files: append(files, life.files...), Links: life.links,
+		Storage: &storage{Files: storageFiles, Links: life.links,
 			Disks: life.disks, Filesystems: life.filesystems},
-		Systemd: &systemd{Units: append(append(hardUnits, verifyUnitDef), life.units...)},
+		Systemd: &systemd{Units: units},
 	}
 	// The operator snippet is re-validated at render time and merged as an
 	// explicit data URL (research R10).

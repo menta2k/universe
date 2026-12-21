@@ -1,0 +1,76 @@
+#!/bin/bash
+# netbootd script runner (005). On each timer tick it asks Universe for this
+# host's pending scripts, fetches each, verifies the bytes against the
+# server-pinned SHA-256 (refusing to run on mismatch), runs the verified
+# script, and reports the result. A per-(assignment,version) done-marker makes
+# a finished item never run twice, even across a crash mid-cycle.
+set -u
+
+ENV_FILE={{shq .EnvPath}}
+[ -r "$ENV_FILE" ] || exit 0
+# shellcheck disable=SC1090
+. "$ENV_FILE" # BOOT_URL, TOKEN
+
+DONE_DIR={{shq .DoneDir}}
+OUTPUT_MAX={{.OutputMax}}
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+mkdir -p "$DONE_DIR"
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# report POSTs one run result as JSON and returns curl's status.
+report() {
+    python3 - "$@" >"$WORK_DIR/result.json" <<'PY'
+import sys, json
+asg, name, version, chash, outcome, exit_status, started, finished, excerpt = sys.argv[1:10]
+obj = {
+    "assignment_id": asg, "name": name, "version": int(version),
+    "content_hash": chash, "outcome": outcome,
+    "started_at": started, "finished_at": finished, "output_excerpt": excerpt,
+}
+if exit_status != "":
+    obj["exit_status"] = int(exit_status)
+sys.stdout.write(json.dumps(obj))
+PY
+    curl -fsS -X POST -H 'Content-Type: application/json' \
+        --data-binary @"$WORK_DIR/result.json" \
+        "$BOOT_URL/boot/scripts/$TOKEN/result" >/dev/null
+}
+
+pending="$(curl -fsS "$BOOT_URL/boot/scripts/$TOKEN")" || exit 0
+
+# Flatten the pending items to tab-separated lines the shell loop can read.
+printf '%s' "$pending" | python3 -c '
+import sys, json
+doc = json.load(sys.stdin)
+for it in doc.get("pending", []):
+    print("\t".join([it["assignment_id"], it["name"], str(it["version"]), it["content_hash"]]))
+' | while IFS=$'\t' read -r asg name version chash; do
+    marker="$DONE_DIR/${asg}-${version}.done"
+    [ -e "$marker" ] && continue
+
+    out="$WORK_DIR/script"
+    if ! curl -fsS -o "$out" "$BOOT_URL/boot/scripts/$TOKEN/$name/$version"; then
+        continue
+    fi
+
+    actual="$(sha256sum "$out" | cut -d' ' -f1)"
+    started="$(now)"
+    if [ "$actual" != "$chash" ]; then
+        # Never run unverified bytes: refuse and report the integrity failure.
+        report "$asg" "$name" "$version" "$chash" integrity_failed "" "$started" "$(now)" "sha256 mismatch"
+        continue
+    fi
+
+    chmod +x "$out"
+    log="$("$out" 2>&1)"
+    rc=$?
+    finished="$(now)"
+    excerpt="$(printf '%s' "$log" | tail -c "$OUTPUT_MAX")"
+    if [ "$rc" -eq 0 ]; then outcome=succeeded; else outcome=failed; fi
+
+    if report "$asg" "$name" "$version" "$chash" "$outcome" "$rc" "$started" "$finished" "$excerpt"; then
+        touch "$marker"
+    fi
+done
