@@ -60,6 +60,166 @@ func NewScriptUsecase(scripts ScriptRepo, assignments AssignmentRepo, executions
 // version right now (draft-only / withdrawn); it is skipped silently.
 var errNotDeliverable = errors.New("no deliverable version")
 
+// Lifecycle conflict sentinels the service maps to HTTP 409.
+var (
+	ErrNotPublishable  = errors.New("version is not a draft")
+	ErrNotWithdrawable = errors.New("version is not published")
+)
+
+// AssignmentInput is an operator's request to assign a script.
+type AssignmentInput struct {
+	TargetKind    TargetKind
+	TargetID      string
+	VersionMode   VersionMode
+	PinnedVersion int
+	RerunRule     RerunRule
+}
+
+// CreateScript stores a new script whose first version (the given content) is
+// a draft. Name/description/content are validated at the boundary.
+func (u *ScriptUsecase) CreateScript(ctx context.Context, name, description string, content []byte, by string) (*Script, error) {
+	fields := map[string]string{}
+	validateScriptMeta(name, description, fields)
+	validateScriptContent(content, u.maxBytes, fields)
+	if len(fields) > 0 {
+		return nil, &ValidationError{Fields: fields}
+	}
+	hash, err := u.blobs.PutScript(ctx, content)
+	if err != nil {
+		return nil, err
+	}
+	s, err := u.scripts.CreateScript(ctx, &Script{Name: name, Description: description, Owner: by})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := u.scripts.AddVersion(ctx, s.ID, hash, int64(len(content)), by); err != nil {
+		return nil, err
+	}
+	return u.scripts.GetScript(ctx, s.ID)
+}
+
+// SaveVersion stores an edit as a new draft version (an existing version is
+// never mutated).
+func (u *ScriptUsecase) SaveVersion(ctx context.Context, id string, content []byte, by string) (*Script, error) {
+	fields := map[string]string{}
+	validateScriptContent(content, u.maxBytes, fields)
+	if len(fields) > 0 {
+		return nil, &ValidationError{Fields: fields}
+	}
+	if _, err := u.scripts.GetScript(ctx, id); err != nil {
+		return nil, err
+	}
+	hash, err := u.blobs.PutScript(ctx, content)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := u.scripts.AddVersion(ctx, id, hash, int64(len(content)), by); err != nil {
+		return nil, err
+	}
+	return u.scripts.GetScript(ctx, id)
+}
+
+// PublishVersion transitions a draft version to published (and advances the
+// script's current pointer). ErrNotPublishable if it is not a draft.
+func (u *ScriptUsecase) PublishVersion(ctx context.Context, id string, version int) (*Script, error) {
+	v, err := u.scripts.GetVersion(ctx, id, version)
+	if err != nil {
+		return nil, err
+	}
+	if !v.State.CanPublish() {
+		return nil, ErrNotPublishable
+	}
+	return u.scripts.SetVersionState(ctx, id, version, ScriptPublished)
+}
+
+// WithdrawVersion transitions a published version to withdrawn (and recomputes
+// the current pointer). ErrNotWithdrawable if it is not published.
+func (u *ScriptUsecase) WithdrawVersion(ctx context.Context, id string, version int) (*Script, error) {
+	v, err := u.scripts.GetVersion(ctx, id, version)
+	if err != nil {
+		return nil, err
+	}
+	if !v.State.CanWithdraw() {
+		return nil, ErrNotWithdrawable
+	}
+	return u.scripts.SetVersionState(ctx, id, version, ScriptWithdrawn)
+}
+
+// ListScripts / GetScript surface scripts (with their versions) to operators.
+func (u *ScriptUsecase) ListScripts(ctx context.Context) ([]*Script, error) {
+	return u.scripts.ListScripts(ctx)
+}
+
+func (u *ScriptUsecase) GetScript(ctx context.Context, id string) (*Script, error) {
+	return u.scripts.GetScript(ctx, id)
+}
+
+// GetVersionContent returns a version's metadata and its stored bytes.
+func (u *ScriptUsecase) GetVersionContent(ctx context.Context, id string, version int) (*ScriptVersion, []byte, error) {
+	v, err := u.scripts.GetVersion(ctx, id, version)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := u.blobs.GetScript(ctx, v.ContentHash)
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, body, nil
+}
+
+// Assign creates an assignment, validating the enum fields and that a pinned
+// version exists and is published.
+func (u *ScriptUsecase) Assign(ctx context.Context, scriptID string, in AssignmentInput, by string) (*Assignment, error) {
+	a := &Assignment{
+		ScriptID: scriptID, TargetKind: in.TargetKind, TargetID: in.TargetID,
+		VersionMode: in.VersionMode, PinnedVersion: in.PinnedVersion, RerunRule: in.RerunRule,
+		CreatedBy: by,
+	}
+	fields := map[string]string{}
+	a.validate(fields)
+	if len(fields) > 0 {
+		return nil, &ValidationError{Fields: fields}
+	}
+	if _, err := u.scripts.GetScript(ctx, scriptID); err != nil {
+		return nil, err
+	}
+	if a.VersionMode == VersionPinned {
+		v, err := u.scripts.GetVersion(ctx, scriptID, a.PinnedVersion)
+		if errors.Is(err, ErrEntityNotFound) {
+			return nil, &ValidationError{Fields: map[string]string{"pinned_version": "no such version"}}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if v.State != ScriptPublished {
+			return nil, &ValidationError{Fields: map[string]string{"pinned_version": "must be a published version"}}
+		}
+	}
+	return u.assignments.CreateAssignment(ctx, a)
+}
+
+// ListAssignments / RevokeAssignment manage a script's assignments.
+func (u *ScriptUsecase) ListAssignments(ctx context.Context, scriptID string) ([]*Assignment, error) {
+	return u.assignments.ListAssignments(ctx, scriptID)
+}
+
+func (u *ScriptUsecase) RevokeAssignment(ctx context.Context, scriptID, assignmentID string) error {
+	a, err := u.assignments.GetAssignment(ctx, assignmentID)
+	if err != nil {
+		return err
+	}
+	if a.ScriptID != scriptID {
+		return ErrEntityNotFound
+	}
+	return u.assignments.RevokeAssignment(ctx, assignmentID)
+}
+
+// ListExecutions answers the operator audit queries (by host, by script, by
+// outcome).
+func (u *ScriptUsecase) ListExecutions(ctx context.Context, f ExecutionFilter) ([]*Execution, error) {
+	return u.executions.ListExecutions(ctx, f)
+}
+
 // resolveVersion returns the concrete, deliverable version for an assignment,
 // or errNotDeliverable when nothing is currently deliverable.
 func (u *ScriptUsecase) resolveVersion(ctx context.Context, a *Assignment, s *Script) (*ScriptVersion, error) {

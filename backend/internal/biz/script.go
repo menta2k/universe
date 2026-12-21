@@ -167,7 +167,7 @@ func (s ScriptVersionState) Deliverable() bool { return s == ScriptPublished }
 
 // ValidTargetKind / ValidVersionMode / ValidRerunRule / ValidExecutionOutcome
 // report whether a value is a known enum member.
-func ValidTargetKind(k TargetKind) bool  { return k == TargetHost || k == TargetGroup }
+func ValidTargetKind(k TargetKind) bool   { return k == TargetHost || k == TargetGroup }
 func ValidVersionMode(m VersionMode) bool { return m == VersionPinned || m == VersionCurrent }
 func ValidRerunRule(r RerunRule) bool {
 	return r == RerunOncePerVersion || r == RerunOnce

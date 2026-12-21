@@ -136,6 +136,23 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		return nil, nil, fmt.Errorf("bootstrap operator: %w", err)
 	}
 
+	// Script repository (005): built once and shared by the operator HTTP API
+	// and the host-facing bootsrv channel; nil when the feature is disabled.
+	var scriptUC *biz.ScriptUsecase
+	var scriptSvc *service.ScriptService
+	if cfg.BootFiles.ScriptRepo.Enabled {
+		scriptRepo := data.NewScriptRepo(d)
+		scriptBlobs, blobErr := data.NewScriptBlobStore(
+			filepath.Join(cfg.Artifacts.Root, "scripts"), cfg.BootFiles.ScriptRepo.MaxScriptBytes)
+		if blobErr != nil {
+			cleanup()
+			return nil, nil, fmt.Errorf("script blob store: %w", blobErr)
+		}
+		scriptUC = biz.NewScriptUsecase(scriptRepo, scriptRepo, scriptRepo, scriptBlobs,
+			machineRepo, cfg.BootFiles.ScriptRepo.MaxScriptBytes, log)
+		scriptSvc = service.NewScriptService(scriptUC)
+	}
+
 	// service layer
 	authSvc := service.NewAuthService(operators)
 	machineSvc := service.NewMachineService(machines)
@@ -157,6 +174,11 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		func(s *khttp.Server) { v1.RegisterDhcpServiceHTTPServer(s, dhcpSvc) },
 		func(s *khttp.Server) { v1.RegisterSessionServiceHTTPServer(s, sessionSvc) },
 		func(s *khttp.Server) { s.HandleFunc("/api/v1/events/stream", streamer.ServeHTTP) },
+		func(s *khttp.Server) {
+			if scriptSvc != nil {
+				scriptSvc.RegisterHTTP(s)
+			}
+		},
 	)
 	grpcSrv := server.NewGRPCServer(cfg, log, operators, events,
 		func(s *kgrpc.Server) { v1.RegisterAuthServiceServer(s, authSvc) },
@@ -188,18 +210,9 @@ func newApp(ctx context.Context, cfg *conf.Config) (*app, func(), error) {
 		cloudImageSource{images: cloudImages, store: artifactStore},
 		tokens, bootsrv.NewOneTimeCredentialMinter(), events, log, bootOptions(cfg, nfsExportRoot, composeMedia))
 
-	// Script repository (005): host-facing delivery routes are enabled only
-	// when configured (Secure by Default).
-	if cfg.BootFiles.ScriptRepo.Enabled {
-		scriptRepo := data.NewScriptRepo(d)
-		scriptBlobs, blobErr := data.NewScriptBlobStore(
-			filepath.Join(cfg.Artifacts.Root, "scripts"), cfg.BootFiles.ScriptRepo.MaxScriptBytes)
-		if blobErr != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("script blob store: %w", blobErr)
-		}
-		scriptUC := biz.NewScriptUsecase(scriptRepo, scriptRepo, scriptRepo, scriptBlobs,
-			machineRepo, cfg.BootFiles.ScriptRepo.MaxScriptBytes, log)
+	// Script repository (005): the operator API and host-facing delivery
+	// routes are wired only when configured (Secure by Default).
+	if scriptUC != nil {
 		bootSrv.WithScripts(scriptUC)
 	}
 

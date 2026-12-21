@@ -61,14 +61,14 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 ### Implementation
 
-- [ ] T016 [US1] Operator create/save/publish in `backend/internal/service/script_service.go` + `backend/internal/biz/script.go`: `POST /api/v1/scripts`, `PUT /api/v1/scripts/{id}` (new draft version), `:publish` sets current pointer — per contracts/operator-api.md.
-- [ ] T017 [US1] Pinned assignment in `backend/internal/service/script_service.go`: `POST /api/v1/scripts/{id}/assignments` (target_kind=host, version_mode=pinned), validating the pinned version is published.
+- [X] T016 [US1] Operator create/save/publish in `backend/internal/service/script_service.go` + `backend/internal/biz/script.go`: `POST /api/v1/scripts`, `PUT /api/v1/scripts/{id}` (new draft version), `:publish` sets current pointer — per contracts/operator-api.md.
+- [X] T017 [US1] Pinned assignment in `backend/internal/service/script_service.go`: `POST /api/v1/scripts/{id}/assignments` (target_kind=host, version_mode=pinned), validating the pinned version is published.
 - [X] T018 [US1] Implement `GET /boot/scripts/{token}` in `backend/internal/netboot/bootsrv/scripts.go`: resolve the host's pending items (pinned version), freeze the content_hash, deny/record unauthorized.
 - [X] T019 [US1] Implement `GET /boot/scripts/{token}/{name}/{version}` in `backend/internal/netboot/bootsrv/scripts.go`: stream bytes from the content-addressed store for authorized items only.
 - [X] T020 [US1] Implement `POST /boot/scripts/{token}/result` in `backend/internal/netboot/bootsrv/scripts.go`: record one Execution per (assignment,version,host); succeeded requires exit 0, else failed/integrity_failed.
-- [ ] T021 [US1] Complete the runner `backend/internal/netboot/scriptrun/scripts/runner.sh.tmpl`: GET pending → fetch → SHA-256 verify (refuse+report `integrity_failed` on mismatch) → run → POST result → write local done-marker. Unit-test the rendered script with fake-tool harness in `backend/internal/netboot/scriptrun/render_test.go`.
-- [ ] T022 [P] [US1] Frontend `frontend/src/components/ScriptEditor.vue` (create/edit/publish) with validation + `frontend/tests/unit/scriptEditor.spec.ts`.
-- [ ] T023 [P] [US1] Frontend assignment control in `frontend/src/components/ScriptAssignments.vue` (assign pinned to a host) + `frontend/tests/unit/scriptAssignments.spec.ts`.
+- [X] T021 [US1] Complete the runner `backend/internal/netboot/scriptrun/scripts/runner.sh.tmpl`: GET pending → fetch → SHA-256 verify (refuse+report `integrity_failed` on mismatch) → run → POST result → write local done-marker. Unit-test the rendered script with fake-tool harness in `backend/internal/netboot/scriptrun/render_test.go`.
+- [X] T022 [P] [US1] Frontend `frontend/src/components/ScriptEditor.vue` (create/edit/publish) with validation + `frontend/tests/unit/scriptEditor.spec.ts`.
+- [X] T023 [P] [US1] Frontend assignment control in `frontend/src/components/ScriptAssignments.vue` (assign pinned to a host) + `frontend/tests/unit/scriptAssignments.spec.ts`.
 
 **Checkpoint**: full store→verified-run path green (integration + bootsrv + runner + FE); MVP demoable.
 

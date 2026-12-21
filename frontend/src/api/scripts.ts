@@ -64,21 +64,18 @@ export function getVersion(
 }
 
 export function publishVersion(id: string, version: number): Promise<Script> {
-  return request<Script>(`${BASE}/${id}/versions/${version}:publish`, { method: 'POST' })
+  return request<Script>(`${BASE}/${id}/versions/${version}/publish`, { method: 'POST' })
 }
 
 export function withdrawVersion(id: string, version: number): Promise<Script> {
-  return request<Script>(`${BASE}/${id}/versions/${version}:withdraw`, { method: 'POST' })
+  return request<Script>(`${BASE}/${id}/versions/${version}/withdraw`, { method: 'POST' })
 }
 
 export function listAssignments(id: string): Promise<readonly Assignment[]> {
   return request<readonly Assignment[]>(`${BASE}/${id}/assignments`)
 }
 
-export function createAssignment(
-  id: string,
-  input: CreateAssignmentInput,
-): Promise<Assignment> {
+export function createAssignment(id: string, input: CreateAssignmentInput): Promise<Assignment> {
   return request<Assignment>(`${BASE}/${id}/assignments`, { method: 'POST', body: input })
 }
 
