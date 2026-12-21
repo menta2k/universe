@@ -110,6 +110,9 @@ func (s *Server) handleIgnition(w http.ResponseWriter, r *http.Request) {
 
 // renderIgnition issues (once) the session's verify token and renders.
 func (s *Server) renderIgnition(ctx context.Context, token string, p *SeedPayload, dec *biz.BootDecision) (string, error) {
+	// Mint the first-boot verify token and the long-lived script token once, on
+	// the first Ignition fetch, and persist them so retries reuse the same ones.
+	dirty := false
 	if p.VerifyToken == "" {
 		vt, err := s.tokens.IssueTTL(ctx, SeedPayload{
 			SessionID: p.SessionID, MachineID: p.MachineID, OSFamily: string(biz.OSFlatcar), Purpose: PurposeVerify,
@@ -118,6 +121,19 @@ func (s *Server) renderIgnition(ctx context.Context, token string, p *SeedPayloa
 			return "", err
 		}
 		p.VerifyToken = vt
+		dirty = true
+	}
+	if s.scripts != nil && p.ScriptToken == "" {
+		st, err := s.tokens.IssueTTL(ctx, SeedPayload{
+			MachineID: p.MachineID, OSFamily: string(biz.OSFlatcar), Purpose: PurposeScript,
+		}, s.scriptTokenTTL)
+		if err != nil {
+			return "", err
+		}
+		p.ScriptToken = st
+		dirty = true
+	}
+	if dirty {
 		if err := s.tokens.Update(ctx, token, *p); err != nil {
 			return "", err
 		}
@@ -126,11 +142,17 @@ func (s *Server) renderIgnition(ctx context.Context, token string, p *SeedPayloa
 	if err != nil {
 		return "", err
 	}
-	return ignition.RenderInstall(ignition.Input{
+	in := ignition.Input{
 		Machine: dec.Machine, Profile: dec.Profile, BootURL: s.externalURL, VerifyURL: s.opts.VerifyURL,
 		Token: token, VerifyToken: p.VerifyToken, FlatcarVersion: p.FlatcarVersion, Debug: s.opts.Debug,
 		DataWipe: p.DataWipe, UpdateServerURL: s.opts.UpdateServerURL, ComposeSHA256: pin,
-	})
+	}
+	// Stage the script runner on the installed Flatcar host (005).
+	if p.ScriptToken != "" {
+		in.ScriptToken = p.ScriptToken
+		in.ScriptInterval = s.scriptInterval
+	}
+	return ignition.RenderInstall(in)
 }
 
 // flatcarMirrorFiles are the only files flatcar-install fetches (§3.4).

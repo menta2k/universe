@@ -137,20 +137,22 @@ staged on the installed host: the runner script, an env file holding the host's
 long-lived script token (mode 0600), and a systemd service + timer that polls on
 an interval.
 
-**Ubuntu cloud-image** provisioning stages the runner automatically: when the
-feature is enabled, the install flow mints a per-host `script` token (lifetime
-`token_ttl`), writes the four files into the installed system, and enables the
-timer. The token identifies only the machine and is refreshed on every check-in
-(a sliding window), so a host that keeps polling keeps its token; a host offline
-longer than `token_ttl` loses it and must be re-provisioned. The runner reaches
-the boot server at the same production-reachable base first-boot verification
-uses.
+**Ubuntu cloud-image** and **Flatcar** provisioning stage the runner
+automatically: when the feature is enabled, the install flow mints a per-host
+`script` token (lifetime `token_ttl`), writes the four files into the installed
+system, and enables the timer. The token identifies only the machine and is
+refreshed on every check-in (a sliding window), so a host that keeps polling
+keeps its token; a host offline longer than `token_ttl` loses it and must be
+re-provisioned. The runner reaches the boot server at the same
+production-reachable base first-boot verification uses. (Flatcar stages the
+runner's service and timer as Ignition systemd units; cloud-image copies them in
+via its install script — the result is the same.)
 
-> **Other OS families.** Flatcar and the Ubuntu autoinstall path do not yet
-> stage the runner at provision; for those, stage it out of band (the
+> **Other OS families.** The legacy Ubuntu autoinstall path does not yet stage
+> the runner at provision; for it, stage out of band (the
 > `scriptrun.RenderStaging` / `Staging.CloudInitWriteFiles` helpers emit the
 > files + enable commands for a provision path to inject). Validate the
-> cloud-image path on a real host (Proxmox) as part of the release.
+> cloud-image and Flatcar paths on a real host (Proxmox) as part of the release.
 
 ## See also
 
