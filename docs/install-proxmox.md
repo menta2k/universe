@@ -49,6 +49,9 @@ about 5 to 15 minutes. Continue with [step 11](#11-first-login).
     SSH_KEY_FILE=/root/ops.pub ./universe-vm.sh
   ```
 
+  Installed servers on the management network: drop `PROV_GW` and
+  `PROD_NETS` and set `HOST_NETS=10.0.10.0/24` (step 1).
+
 - **Ubuntu cloud image (fast, VM-only install type):** add `CLOUD_IMAGE=1` to
   mirror the Ubuntu minimal cloud image as well, so the cloud-image install type
   is ready out of the box. The advanced-settings run also asks for it. It sets
@@ -87,7 +90,14 @@ Check these before you start:
 - **The provisioning VLAN has a router.** Ubuntu installs download packages
   through it. netbootd is not a router.
 - **Routers let production servers reach the provisioning IP** on TCP 8082
-  (first-boot report) and TCP 8000 (updates).
+  (first-boot report and scripts) and TCP 8000 (updates).
+- **Or: installed servers live on the management network** (or a network
+  routed to it) and cannot reach the provisioning IP. Then leave `PROD_NETS`
+  empty and set `HOST_NETS` to their networks: they report to the
+  **management IP** on TCP 8082 instead. Without one of the two, an installed
+  server cannot report back, every install ends in `verify_timeout`, and
+  assigned scripts never run. Flatcar updates (TCP 8000) still need the
+  provisioning IP.
 - **The VM can reach the internet** over HTTP and HTTPS.
 
 ## 2. Create the VM
@@ -159,6 +169,7 @@ PROV_IP=10.0.14.3
 PROV_IF=eth1
 PROV_NET=10.0.14.0/24
 PROD_NETS=10.0.11.0/24
+# HOST_NETS=10.0.10.0/24     # instead of PROD_NETS, see step 1
 ADMIN_NETS=10.0.10.0/24
 NETBOOTD_VERSION=0.1.15
 NETBOOT_DB_PW=$(openssl rand -hex 24)
@@ -282,6 +293,21 @@ table inet filter {
 }
 EOF
 nft -c -f /etc/nftables.conf && echo "rules are valid"
+```
+
+With `HOST_NETS` instead of `PROD_NETS`, delete the `prod_nets` lines (an
+empty set is invalid):
+
+```sh
+sed -i '/prod_nets/d' /etc/nftables.conf
+```
+
+Then let those servers reach the boot port on the management card: add this
+line below the `prov_net ... { 8000, 8082 }` rule, with your `HOST_NETS` (and
+your management card's name, if it is not `eth0`), and check again:
+
+```
+		iifname "eth0" ip saddr { 10.0.10.0/24 } tcp dport 8082 accept
 ```
 
 A mistake in `ADMIN_NETS` would lock you out, so load the rules with a safety
@@ -608,6 +634,14 @@ EOF
 chown root:root /etc/netbootd/netbootd.yaml && chmod 0600 /etc/netbootd/netbootd.yaml
 ```
 
+With `HOST_NETS`, installed servers report to the management IP: listen on
+every address (the firewall still decides who gets in) and tell them where:
+
+```sh
+sed -i "s|^  boot_http_addr: .*|  boot_http_addr: \":8082\"|" /etc/netbootd/netbootd.yaml
+printf '\nboot:\n  verify_url: "http://%s:8082"\n' "$MGMT_IP" >> /etc/netbootd/netbootd.yaml
+```
+
 The package's service may mount ISO images itself, which needs the very broad
 `CAP_SYS_ADMIN`. Here the system does the mounting (end of this step), so take
 that privilege away and sandbox the service:
@@ -884,6 +918,6 @@ Start with `systemctl --failed` and `journalctl -u netbootd -u nebraska -n 100`.
 | Ubuntu install fails while installing packages | The provisioning network has no internet access or DNS. Check the gateway and DNS of the DHCP subnet. |
 | `data_disk_same_as_install` | Use the `/dev/disk/by-id/…` paths for both disks. |
 | `data_disk_foreign` | The data disk holds something else. To erase it, arm **Wipe the data disk on the next install** on the machine. |
-| `verify_timeout`, although the server is up | The route from step 4 is missing, or the server's network is not in `PROD_NETS` (step 5), or a router blocks TCP 8082. |
+| `verify_timeout`, although the server is up; assigned scripts never run | The installed server cannot reach netbootd on TCP 8082. Routed production networks: the route from step 4 is missing, the network is not in `PROD_NETS` (step 5), or a router blocks TCP 8082. Servers on the management network: set `HOST_NETS` (step 1), `boot.verify_url` and `boot_http_addr` (step 10). |
 | A row says **not published** | Check the owner and mode of `/data/artifacts/nebraska` (step 3), then restart netbootd. |
 | Servers never update | Check the route (step 4), `PROD_NETS` (step 5), and that the channel points to a newer package. More in [`nebraska.md`](nebraska.md#troubleshooting). |

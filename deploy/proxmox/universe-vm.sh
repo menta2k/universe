@@ -128,8 +128,10 @@ ask_settings() {
 	ask PROD_NETS "Networks your installed servers live in, e.g. 10.0.11.0/24.\nSeparate several with commas. Empty if they stay on the provisioning network." "" "$NETS_RE" optional
 	if [[ -n $PROD_NETS ]]; then
 		ask PROV_GW "Router on the provisioning network that leads to them:" "" "$IP_RE"
+		HOST_NETS=
 	else
 		PROV_GW=
+		ask HOST_NETS "Do installed servers reach this VM on its MANAGEMENT address instead,\ne.g. because they live on the management network? Their networks,\nseparated by commas. Empty if not." "" "$NETS_RE" optional
 	fi
 	ask ADMIN_NETS "Networks that may use SSH and the web UI. Make sure your own\ncomputer is included:" "$(network_of "$MGMT_CIDR")" "$NETS_RE"
 	ask SSH_KEY_FILE "File on this host with your SSH PUBLIC key:" /root/.ssh/authorized_keys '/[A-Za-z0-9_./@-]+'
@@ -151,6 +153,7 @@ ask_settings() {
 }
 
 check_settings() {
+	: "${HOST_NETS:=}"
 	MGMT_IP=${MGMT_CIDR%/*} PROV_IP=${PROV_CIDR%/*}
 	PROV_NET=$(network_of "$PROV_CIDR")
 	in_network "$MGMT_GW" "$MGMT_CIDR" || die "gateway $MGMT_GW is not in $(network_of "$MGMT_CIDR")"
@@ -163,6 +166,9 @@ check_settings() {
 		list+="${list:+,}$net"
 	done
 	PROD_NETS=$list
+	list=
+	for net in ${HOST_NETS//,/ }; do list+="${list:+,}$(network_of "$net")"; done
+	HOST_NETS=$list
 	list=
 	for net in ${ADMIN_NETS//,/ }; do list+="${list:+,}$(network_of "$net")"; done
 	ADMIN_NETS=$list
@@ -178,12 +184,18 @@ check_settings() {
 }
 
 summary() {
+	local prod="same as provisioning"
+	if [[ -n $PROD_NETS ]]; then
+		prod="$PROD_NETS (via router $PROV_GW)"
+	elif [[ -n $HOST_NETS ]]; then
+		prod="$HOST_NETS (report to the management address)"
+	fi
 	cat <<-EOF
 		VM $VMID "$VM_NAME" on $STORAGE
 		  $CORES cores, $MEMORY MB, disks $SYSTEM_GB + $DATA_GB GB
 		Management:   $MGMT_CIDR  gw $MGMT_GW  ($MGMT_BRIDGE${MGMT_VLAN:+, VLAN $MGMT_VLAN})
 		Provisioning: $PROV_CIDR${PROV_GW:+  router $PROV_GW}  ($PROV_BRIDGE${PROV_VLAN:+, VLAN $PROV_VLAN})
-		Production:   ${PROD_NETS:-same as provisioning}
+		Production:   $prod
 		Admins:       $ADMIN_NETS
 		Login:        $VM_USER, keys from $SSH_KEY_FILE
 		Ubuntu:       $UBUNTU_RELEASES$([[ ${CLOUD_IMAGE:-0} == 1 ]] && echo " + cloud image")
@@ -240,6 +252,7 @@ write_snippet() { # write_snippet <file>
 		PROV_NET=$PROV_NET
 		PROV_GW=$PROV_GW
 		PROD_NETS=$PROD_NETS
+		HOST_NETS=$HOST_NETS
 		ADMIN_NETS=$ADMIN_NETS
 		UBUNTU_RELEASES=$UBUNTU_RELEASES
 		CLOUD_IMAGE=$CLOUD_IMAGE

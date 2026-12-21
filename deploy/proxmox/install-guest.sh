@@ -9,6 +9,8 @@
 #   PROV_NET=10.0.14.0/24
 #   PROV_GW=10.0.14.254           # router to PROD_NETS; may be empty
 #   PROD_NETS=10.0.11.0/24        # comma-separated; may be empty
+#   HOST_NETS=                    # installed servers that reach MGMT_IP instead
+#                                 # (e.g. the management network); not with PROD_NETS
 #   ADMIN_NETS=10.0.10.0/24       # comma-separated
 #
 # Optional: UBUNTU_RELEASES ("noble", "noble,jammy"), COMPOSE_VERSION,
@@ -85,7 +87,7 @@ load_settings() {
 	# shellcheck disable=SC1090
 	. "$ENV_FILE"
 
-	: "${PROV_GW:=}" "${PROD_NETS:=}"
+	: "${PROV_GW:=}" "${PROD_NETS:=}" "${HOST_NETS:=}"
 	: "${UBUNTU_RELEASES:=noble}" "${COMPOSE_VERSION:=5.8.1}" "${CLOUD_IMAGE:=0}" "${SCRIPT_REPO:=0}"
 	: "${DATA_DISK:=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1}"
 	[[ $CLOUD_IMAGE == 1 ]] && CLOUD_IMAGE_ENABLED=true || CLOUD_IMAGE_ENABLED=false
@@ -104,6 +106,7 @@ load_settings() {
 	need PROV_NET "$IP_RE/[0-9]{1,2}"
 	need PROV_GW "$IP_RE" empty-ok
 	need PROD_NETS "$IP_RE/[0-9]{1,2}(,$IP_RE/[0-9]{1,2})*" empty-ok
+	need HOST_NETS "$IP_RE/[0-9]{1,2}(,$IP_RE/[0-9]{1,2})*" empty-ok
 	need ADMIN_NETS "$IP_RE/[0-9]{1,2}(,$IP_RE/[0-9]{1,2})*"
 	need UBUNTU_RELEASES '(noble|jammy)(,(noble|jammy))*'
 	need COMPOSE_VERSION '[0-9]+\.[0-9]+\.[0-9]+'
@@ -117,13 +120,22 @@ load_settings() {
 		need "$k" '[A-Za-z0-9]{12,}'
 	done
 	[[ -z $PROD_NETS || -n $PROV_GW ]] || die "PROD_NETS needs PROV_GW, the router to them"
+	# Installed servers report to one address: PROV_IP (PROD_NETS) or MGMT_IP (HOST_NETS).
+	[[ -z $PROD_NETS || -z $HOST_NETS ]] || die "set PROD_NETS or HOST_NETS, not both"
 
 	local addrs
 	addrs=$(ip -o -4 addr show)
+	# shellcheck disable=SC2153 # MGMT_IP comes from the env file, MGMT_IF is derived
 	[[ $addrs == *" $MGMT_IP/"* ]] || die "this machine does not have MGMT_IP $MGMT_IP"
 	# shellcheck disable=SC2153
 	PROV_IF=$(awk -v ip="$PROV_IP/" 'index($4, ip) == 1 && !found {print $2; found = 1}' <<<"$addrs")
 	[[ -n $PROV_IF ]] || die "this machine does not have PROV_IP $PROV_IP"
+	MGMT_IF=$(awk -v ip="$MGMT_IP/" 'index($4, ip) == 1 && !found {print $2; found = 1}' <<<"$addrs")
+	if [[ -n $HOST_NETS ]]; then
+		BOOT_ADDR=":8082" REPORT_URL="http://$MGMT_IP:8082"
+	else
+		BOOT_ADDR="$PROV_IP:8082" REPORT_URL=
+	fi
 }
 
 # --- steps ------------------------------------------------------------------
@@ -215,9 +227,12 @@ step_route() {
 
 # shellcheck disable=SC2153 # PROV_NET and PROD_NETS are different settings
 step_firewall() {
-	local prod=
+	local prod='' hosts=''
 	[[ -z $PROD_NETS ]] ||
 		prod="iifname \"$PROV_IF\" ip saddr { $PROD_NETS } tcp dport { 8000, 8082 } accept"
+	# Installed servers that reach the management address: reports and scripts.
+	[[ -z $HOST_NETS ]] ||
+		hosts="iifname \"$MGMT_IF\" ip saddr { $HOST_NETS } tcp dport 8082 accept"
 	put 0644 root:root /etc/nftables.conf.new <<-EOF
 		#!/usr/sbin/nft -f
 		flush ruleset
@@ -241,6 +256,7 @@ step_firewall() {
 				# Booting and installed machines: boot files, reports, OS updates
 				iifname "$PROV_IF" ip saddr $PROV_NET tcp dport { 8000, 8082 } accept
 				$prod
+				$hosts
 			}
 			chain forward {
 				type filter hook forward priority filter; policy drop;
@@ -507,12 +523,15 @@ step_netbootd() {
 
 	if grep -qF "$PROV_IP:8082" /etc/netbootd/netbootd.yaml; then
 		log "keeping the existing /etc/netbootd/netbootd.yaml"
+		if [[ -n $REPORT_URL ]] && ! grep -qF "$REPORT_URL" /etc/netbootd/netbootd.yaml; then
+			log "warning: for HOST_NETS set boot_http_addr: \":8082\" and, under boot:, verify_url: \"$REPORT_URL\""
+		fi
 	else
 		put 0600 root:root /etc/netbootd/netbootd.yaml <<-EOF
 			server:
 			  http_addr: "$MGMT_IP:8080"            # web UI
 			  grpc_addr: "127.0.0.1:9090"
-			  boot_http_addr: "$PROV_IP:8082"
+			  boot_http_addr: "$BOOT_ADDR"
 			  external_boot_url: "http://$PROV_IP:8082"
 
 			database:
@@ -557,6 +576,11 @@ step_netbootd() {
 			    enabled: $SCRIPT_REPO_ENABLED     # versioned bash-script repository + host delivery channel
 			    max_script_bytes: 1048576
 			    execution_timeout: "30m"
+
+			# Where installed servers report back and fetch their scripts; empty
+			# means external_boot_url (the provisioning address).
+			boot:
+			  verify_url: "$REPORT_URL"
 
 			# Creates the first login; only used while no operator exists.
 			bootstrap_operator:
