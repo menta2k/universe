@@ -41,6 +41,9 @@ func (s *ScriptService) RegisterHTTP(srv *khttp.Server) {
 	r.DELETE("/api/v1/scripts/{id}/assignments/{aid}", s.handle(200, s.revoke))
 	r.GET("/api/v1/executions", s.handle(200, s.listExecutions))
 	r.GET("/api/v1/machines/{id}/executions", s.handle(200, s.machineExecutions))
+	r.POST("/api/v1/host-groups", s.handle(201, s.createGroup))
+	r.GET("/api/v1/host-groups", s.handle(200, s.listGroups))
+	r.PUT("/api/v1/host-groups/{id}/members", s.handle(200, s.setGroupMembers))
 }
 
 // handlerFn does the work; it runs after auth, with the operator in ctx.
@@ -97,6 +100,23 @@ type createScriptReq struct {
 
 type saveVersionReq struct {
 	Content string `json:"content"`
+}
+
+type createGroupReq struct {
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+}
+
+type setMembersReq struct {
+	Members []string `json:"members"`
+}
+
+type hostGroupDTO struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Members   []string  `json:"members"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type createAssignmentReq struct {
@@ -323,6 +343,53 @@ func (s *ScriptService) listExecutions(ctx context.Context, _ *biz.Operator, c k
 
 func (s *ScriptService) machineExecutions(ctx context.Context, _ *biz.Operator, c khttp.Context) (any, error) {
 	return s.executions(ctx, biz.ExecutionFilter{MachineID: c.Vars().Get("id")})
+}
+
+func toHostGroupDTO(g *biz.HostGroup) hostGroupDTO {
+	members := g.MemberMachineIDs
+	if members == nil {
+		members = []string{}
+	}
+	return hostGroupDTO{
+		ID: g.ID, Name: g.Name, Members: members,
+		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
+	}
+}
+
+func (s *ScriptService) createGroup(ctx context.Context, _ *biz.Operator, c khttp.Context) (any, error) {
+	var req createGroupReq
+	if err := c.Bind(&req); err != nil {
+		return nil, server.ErrValidation("invalid request body", map[string]string{"body": err.Error()})
+	}
+	g, err := s.scripts.CreateGroup(ctx, req.Name, req.Members)
+	if err != nil {
+		return nil, err
+	}
+	return toHostGroupDTO(g), nil
+}
+
+func (s *ScriptService) listGroups(ctx context.Context, _ *biz.Operator, _ khttp.Context) (any, error) {
+	gs, err := s.scripts.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hostGroupDTO, 0, len(gs))
+	for _, g := range gs {
+		out = append(out, toHostGroupDTO(g))
+	}
+	return out, nil
+}
+
+func (s *ScriptService) setGroupMembers(ctx context.Context, _ *biz.Operator, c khttp.Context) (any, error) {
+	var req setMembersReq
+	if err := c.Bind(&req); err != nil {
+		return nil, server.ErrValidation("invalid request body", map[string]string{"body": err.Error()})
+	}
+	g, err := s.scripts.SetGroupMembers(ctx, c.Vars().Get("id"), req.Members)
+	if err != nil {
+		return nil, err
+	}
+	return toHostGroupDTO(g), nil
 }
 
 func (s *ScriptService) executions(ctx context.Context, f biz.ExecutionFilter) (any, error) {

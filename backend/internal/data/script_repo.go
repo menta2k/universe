@@ -451,6 +451,86 @@ func (s *ScriptBlobStore) PutScript(_ context.Context, content []byte) (string, 
 	return hash, nil
 }
 
+// --- host groups (US4 targeting) -------------------------------------------
+
+const hostGroupCols = `id, name, member_machine_ids, created_at, updated_at`
+
+func scanHostGroup(row pgx.Row) (*biz.HostGroup, error) {
+	g := &biz.HostGroup{}
+	if err := row.Scan(&g.ID, &g.Name, &g.MemberMachineIDs, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// wrapGroupName maps the host_groups unique-name violation to a field error.
+func wrapGroupName(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "host_groups_name_key" {
+		return &biz.ValidationError{Fields: map[string]string{"name": "already exists"}}
+	}
+	return err
+}
+
+func (r *ScriptRepo) CreateGroup(ctx context.Context, name string, members []string) (*biz.HostGroup, error) {
+	if members == nil {
+		members = []string{}
+	}
+	g, err := scanHostGroup(r.data.Pool.QueryRow(ctx,
+		`INSERT INTO host_groups (name, member_machine_ids) VALUES ($1, $2::uuid[])
+		 RETURNING `+hostGroupCols, name, members))
+	if err != nil {
+		return nil, wrapGroupName(fmt.Errorf("create host group: %w", err))
+	}
+	return g, nil
+}
+
+func (r *ScriptRepo) GetGroup(ctx context.Context, id string) (*biz.HostGroup, error) {
+	g, err := scanHostGroup(r.data.Pool.QueryRow(ctx,
+		`SELECT `+hostGroupCols+` FROM host_groups WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, biz.ErrEntityNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get host group: %w", err)
+	}
+	return g, nil
+}
+
+func (r *ScriptRepo) ListGroups(ctx context.Context) ([]*biz.HostGroup, error) {
+	rows, err := r.data.Pool.Query(ctx,
+		`SELECT `+hostGroupCols+` FROM host_groups ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list host groups: %w", err)
+	}
+	defer rows.Close()
+	var out []*biz.HostGroup
+	for rows.Next() {
+		g, err := scanHostGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (r *ScriptRepo) SetGroupMembers(ctx context.Context, id string, members []string) (*biz.HostGroup, error) {
+	if members == nil {
+		members = []string{}
+	}
+	g, err := scanHostGroup(r.data.Pool.QueryRow(ctx,
+		`UPDATE host_groups SET member_machine_ids = $2::uuid[], updated_at = now()
+		 WHERE id = $1::uuid RETURNING `+hostGroupCols, id, members))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, biz.ErrEntityNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("set group members: %w", err)
+	}
+	return g, nil
+}
+
 // GetScript returns the bytes stored under hash, verifying the hash matches.
 func (s *ScriptBlobStore) GetScript(_ context.Context, hash string) ([]byte, error) {
 	if !scriptHashRe.MatchString(hash) {

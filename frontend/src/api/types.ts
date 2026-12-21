@@ -269,12 +269,7 @@ export type AssignmentVersionMode = 'pinned' | 'current'
 export type AssignmentRerunRule = 'once_per_version' | 'once'
 
 export type ExecutionOutcome =
-  | 'running'
-  | 'succeeded'
-  | 'failed'
-  | 'timed_out'
-  | 'integrity_failed'
-  | 'denied'
+  'running' | 'succeeded' | 'failed' | 'timed_out' | 'integrity_failed' | 'denied'
 
 export interface ScriptVersion {
   readonly version: number
@@ -325,4 +320,12 @@ export interface Execution {
   readonly finished_at: string | null
   readonly reported_at: string | null
   readonly created_at: string
+}
+
+export interface HostGroup {
+  readonly id: string
+  readonly name: string
+  readonly members: readonly string[]
+  readonly created_at: string
+  readonly updated_at: string
 }

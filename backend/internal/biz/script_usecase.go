@@ -41,6 +41,7 @@ type ScriptUsecase struct {
 	scripts     ScriptRepo
 	assignments AssignmentRepo
 	executions  ExecutionRecorder
+	groups      HostGroupRepo
 	blobs       ScriptBlobStore
 	machines    MachineRepo
 	maxBytes    int64
@@ -49,10 +50,10 @@ type ScriptUsecase struct {
 
 // NewScriptUsecase wires the script repositories and blob store.
 func NewScriptUsecase(scripts ScriptRepo, assignments AssignmentRepo, executions ExecutionRecorder,
-	blobs ScriptBlobStore, machines MachineRepo, maxBytes int64, log *slog.Logger) *ScriptUsecase {
+	groups HostGroupRepo, blobs ScriptBlobStore, machines MachineRepo, maxBytes int64, log *slog.Logger) *ScriptUsecase {
 	return &ScriptUsecase{
 		scripts: scripts, assignments: assignments, executions: executions,
-		blobs: blobs, machines: machines, maxBytes: maxBytes, log: log,
+		groups: groups, blobs: blobs, machines: machines, maxBytes: maxBytes, log: log,
 	}
 }
 
@@ -218,6 +219,28 @@ func (u *ScriptUsecase) RevokeAssignment(ctx context.Context, scriptID, assignme
 // outcome).
 func (u *ScriptUsecase) ListExecutions(ctx context.Context, f ExecutionFilter) ([]*Execution, error) {
 	return u.executions.ListExecutions(ctx, f)
+}
+
+// CreateGroup creates a static host group, validating its slug name.
+func (u *ScriptUsecase) CreateGroup(ctx context.Context, name string, members []string) (*HostGroup, error) {
+	if !ValidScriptName(name) {
+		return nil, &ValidationError{Fields: map[string]string{"name": "must be a slug: lowercase letters, digits and dashes, 1-63 chars"}}
+	}
+	return u.groups.CreateGroup(ctx, name, members)
+}
+
+// ListGroups / GetGroup surface host groups to operators.
+func (u *ScriptUsecase) ListGroups(ctx context.Context) ([]*HostGroup, error) {
+	return u.groups.ListGroups(ctx)
+}
+
+func (u *ScriptUsecase) GetGroup(ctx context.Context, id string) (*HostGroup, error) {
+	return u.groups.GetGroup(ctx, id)
+}
+
+// SetGroupMembers replaces a group's membership.
+func (u *ScriptUsecase) SetGroupMembers(ctx context.Context, id string, members []string) (*HostGroup, error) {
+	return u.groups.SetGroupMembers(ctx, id, members)
 }
 
 // resolveVersion returns the concrete, deliverable version for an assignment,

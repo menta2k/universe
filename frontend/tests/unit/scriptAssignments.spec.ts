@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   listAssignments: vi.fn(),
   createAssignment: vi.fn(),
   revokeAssignment: vi.fn(),
+  listGroups: vi.fn(),
 }))
 
 vi.mock('../../src/api/scripts', () => api)
@@ -53,6 +54,9 @@ describe('ScriptAssignments', () => {
     vi.clearAllMocks()
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     api.listAssignments.mockResolvedValue([existing])
+    api.listGroups.mockResolvedValue([
+      { id: 'g1', name: 'webservers', members: [], created_at: '', updated_at: '' },
+    ])
   })
 
   it('loads existing assignments on mount', async () => {
@@ -74,7 +78,12 @@ describe('ScriptAssignments', () => {
   })
 
   it('creates a pinned host assignment and refreshes', async () => {
-    api.createAssignment.mockResolvedValue({ ...existing, id: 'a2', target_id: 'm2', pinned_version: 2 })
+    api.createAssignment.mockResolvedValue({
+      ...existing,
+      id: 'a2',
+      target_id: 'm2',
+      pinned_version: 2,
+    })
     const wrapper = mountAssignments()
     await flushPromises()
     const vm = wrapper.vm as unknown as AssignVm
@@ -96,5 +105,33 @@ describe('ScriptAssignments', () => {
     await flushPromises()
     await (wrapper.vm as unknown as AssignVm).revoke('a1')
     expect(api.revokeAssignment).toHaveBeenCalledWith('s1', 'a1')
+  })
+
+  it('creates a group assignment in current mode (no pinned_version)', async () => {
+    api.createAssignment.mockResolvedValue({
+      ...existing,
+      id: 'a3',
+      target_kind: 'group',
+      target_id: 'g1',
+      version_mode: 'current',
+      pinned_version: null,
+    })
+    const wrapper = mountAssignments()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as AssignVm & {
+      targetKind: 'host' | 'group'
+      versionMode: 'pinned' | 'current'
+    }
+    vm.targetKind = 'group'
+    vm.versionMode = 'current'
+    vm.targetId = 'g1'
+    await wrapper.vm.$nextTick()
+    expect(vm.canAssign).toBe(true)
+    await vm.assign()
+    expect(api.createAssignment).toHaveBeenCalledWith('s1', {
+      target_kind: 'group',
+      target_id: 'g1',
+      version_mode: 'current',
+    })
   })
 })

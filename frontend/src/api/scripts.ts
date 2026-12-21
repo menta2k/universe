@@ -11,6 +11,7 @@ import type {
   AssignmentVersionMode,
   Execution,
   ExecutionOutcome,
+  HostGroup,
   Script,
 } from './types'
 
@@ -89,4 +90,23 @@ export function listExecutions(filters: ExecutionFilters = {}): Promise<readonly
 
 export function listMachineExecutions(machineId: string): Promise<readonly Execution[]> {
   return request<readonly Execution[]>(`/api/v1/machines/${machineId}/executions`)
+}
+
+const GROUPS = '/api/v1/host-groups'
+
+export interface CreateGroupInput {
+  readonly name: string
+  readonly members?: readonly string[]
+}
+
+export function listGroups(): Promise<readonly HostGroup[]> {
+  return request<readonly HostGroup[]>(GROUPS)
+}
+
+export function createGroup(input: CreateGroupInput): Promise<HostGroup> {
+  return request<HostGroup>(GROUPS, { method: 'POST', body: input })
+}
+
+export function setGroupMembers(id: string, members: readonly string[]): Promise<HostGroup> {
+  return request<HostGroup>(`${GROUPS}/${id}/members`, { method: 'PUT', body: { members } })
 }

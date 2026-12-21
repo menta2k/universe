@@ -24,7 +24,7 @@ func newScriptStack(t *testing.T, env *testenv.Env) *scriptStack {
 	if err != nil {
 		t.Fatalf("blob store: %v", err)
 	}
-	uc := biz.NewScriptUsecase(repo, repo, repo, blobs, data.NewMachineRepo(env.Data),
+	uc := biz.NewScriptUsecase(repo, repo, repo, repo, blobs, data.NewMachineRepo(env.Data),
 		1<<20, slog.New(slog.NewTextHandler(discard{}, nil)))
 	return &scriptStack{uc: uc, repo: repo, blobs: blobs}
 }

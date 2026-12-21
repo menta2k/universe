@@ -82,15 +82,15 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 ### Tests (write first — RED)
 
-- [ ] T024 [P] [US2] Integration test `backend/tests/integration/script_audit_test.go`: list executions by host and by script; failure (exit 7) recorded `failed`; denied request recorded.
-- [ ] T025 [P] [US2] Integration test `backend/tests/integration/script_timeout_test.go`: a pending run with no result past the window is swept to `timed_out`, and a late report reconciles idempotently (no duplicate, never flips to succeeded).
+- [X] T024 [P] [US2] Integration test `backend/tests/integration/script_audit_test.go`: list executions by host and by script; failure (exit 7) recorded `failed`; denied request recorded.
+- [X] T025 [P] [US2] Integration test `backend/tests/integration/script_timeout_test.go`: a pending run with no result past the window is swept to `timed_out`, and a late report reconciles idempotently (no duplicate, never flips to succeeded).
 
 ### Implementation
 
-- [ ] T026 [US2] Execution query endpoints in `backend/internal/service/script_service.go`: `GET /api/v1/executions?machine_id&script_id&outcome` and `GET /api/v1/machines/{id}/executions`.
-- [ ] T027 [US2] Record denied/integrity-failed requests as terminal Executions in `backend/internal/netboot/bootsrv/scripts.go` (FR-016).
-- [ ] T028 [US2] Add a timed-out sweeper for stale runs in `backend/internal/biz/script.go` (reuse the session-sweeper pattern); mark `timed_out`, never `succeeded` (FR-013).
-- [ ] T029 [P] [US2] Frontend `frontend/src/components/ExecutionHistory.vue`: per-host and per-script views + failure/denial filter + `frontend/tests/unit/executionHistory.spec.ts`.
+- [X] T026 [US2] Execution query endpoints in `backend/internal/service/script_service.go`: `GET /api/v1/executions?machine_id&script_id&outcome` and `GET /api/v1/machines/{id}/executions`.
+- [X] T027 [US2] Record denied/integrity-failed requests as terminal Executions in `backend/internal/netboot/bootsrv/scripts.go` (FR-016).
+- [X] T028 [US2] Add a timed-out sweeper for stale runs in `backend/internal/biz/script.go` (reuse the session-sweeper pattern); mark `timed_out`, never `succeeded` (FR-013).
+- [X] T029 [P] [US2] Frontend `frontend/src/components/ExecutionHistory.vue`: per-host and per-script views + failure/denial filter + `frontend/tests/unit/executionHistory.spec.ts`.
 
 **Checkpoint**: US1 + US2 = complete auditable MVP.
 
@@ -104,13 +104,13 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 ### Tests (write first — RED)
 
-- [ ] T030 [P] [US3] Integration test `backend/tests/integration/script_versions_test.go`: pinned vs current resolution; "current" frozen at resolve time so a later publish doesn't change an in-flight item (FR-010).
+- [X] T030 [P] [US3] Integration test `backend/tests/integration/script_versions_test.go`: pinned vs current resolution; "current" frozen at resolve time so a later publish doesn't change an in-flight item (FR-010).
 
 ### Implementation
 
-- [ ] T031 [US3] Version history + "current" pointer maintenance in `backend/internal/biz/script.go` + `backend/internal/data/script_repo.go` (latest published non-withdrawn).
-- [ ] T032 [US3] Support `version_mode=current` in assignment + resolution in `backend/internal/netboot/bootsrv/scripts.go` (freeze concrete version into the pending item).
-- [ ] T033 [P] [US3] Frontend `frontend/src/components/ScriptVersionList.vue`: version/state list + pinned-vs-current selector in the assignment form + `frontend/tests/unit/scriptVersionList.spec.ts`.
+- [X] T031 [US3] Version history + "current" pointer maintenance in `backend/internal/biz/script.go` + `backend/internal/data/script_repo.go` (latest published non-withdrawn).
+- [X] T032 [US3] Support `version_mode=current` in assignment + resolution in `backend/internal/netboot/bootsrv/scripts.go` (freeze concrete version into the pending item).
+- [X] T033 [P] [US3] Frontend `frontend/src/components/ScriptVersionList.vue`: version/state list + pinned-vs-current selector in the assignment form + `frontend/tests/unit/scriptVersionList.spec.ts`.
 
 **Checkpoint**: reproducible, version-aware rollouts.
 
@@ -124,14 +124,14 @@ frontend `frontend/src/{components,api}` + `frontend/tests/unit`.
 
 ### Tests (write first — RED)
 
-- [ ] T034 [P] [US4] Integration test `backend/tests/integration/script_lifecycle_test.go`: draft not delivered; withdraw stops new delivery; prior executions preserved.
-- [ ] T035 [P] [US4] Integration test `backend/tests/integration/script_group_test.go`: group assignment reaches all members; a newly added member gets it on next check-in.
+- [X] T034 [P] [US4] Integration test `backend/tests/integration/script_lifecycle_test.go`: draft not delivered; withdraw stops new delivery; prior executions preserved.
+- [X] T035 [P] [US4] Integration test `backend/tests/integration/script_group_test.go`: group assignment reaches all members; a newly added member gets it on next check-in.
 
 ### Implementation
 
-- [ ] T036 [US4] Draft gating + `:withdraw` (with current-pointer fallback) in `backend/internal/service/script_service.go` + delivery checks in `backend/internal/netboot/bootsrv/scripts.go`.
-- [ ] T037 [US4] Group targeting in `backend/internal/biz/script.go` + `backend/internal/data/script_repo.go`: reuse an existing machine group concept if present, else a static `host_groups` set; resolve group members at check-in.
-- [ ] T038 [P] [US4] Frontend: draft/published/withdrawn badges + withdraw action + group target option in `frontend/src/components/ScriptEditor.vue`/`ScriptAssignments.vue` + specs.
+- [X] T036 [US4] Draft gating + `:withdraw` (with current-pointer fallback) in `backend/internal/service/script_service.go` + delivery checks in `backend/internal/netboot/bootsrv/scripts.go`.
+- [X] T037 [US4] Group targeting in `backend/internal/biz/script.go` + `backend/internal/data/script_repo.go`: reuse an existing machine group concept if present, else a static `host_groups` set; resolve group members at check-in.
+- [X] T038 [P] [US4] Frontend: draft/published/withdrawn badges + withdraw action + group target option in `frontend/src/components/ScriptEditor.vue`/`ScriptAssignments.vue` + specs.
 
 **Checkpoint**: safe rollout guard rails complete.
 

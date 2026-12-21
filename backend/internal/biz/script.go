@@ -271,6 +271,15 @@ type AssignmentRepo interface {
 	ListActiveForHost(ctx context.Context, machineID string) ([]*Assignment, error)
 }
 
+// HostGroupRepo stores static, named machine sets targetable by assignments.
+type HostGroupRepo interface {
+	CreateGroup(ctx context.Context, name string, memberMachineIDs []string) (*HostGroup, error)
+	GetGroup(ctx context.Context, id string) (*HostGroup, error)
+	ListGroups(ctx context.Context) ([]*HostGroup, error)
+	// SetGroupMembers replaces a group's membership, returning the updated group.
+	SetGroupMembers(ctx context.Context, id string, memberMachineIDs []string) (*HostGroup, error)
+}
+
 // ExecutionFilter narrows an execution listing; empty fields match all.
 type ExecutionFilter struct {
 	MachineID string
