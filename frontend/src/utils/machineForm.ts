@@ -38,6 +38,8 @@ export interface MachineFormValues {
   readonly window_start_override: string
   /** One-shot wipe of the data disk on the next install (edit only). */
   readonly wipe_data_next_install: boolean
+  /** SSH public keys for this machine only, added to the profile's keys. */
+  readonly ssh_authorized_keys: readonly string[]
 }
 
 /** Network modes: inherit the profile, the friendly production form, or raw netplan. */
@@ -58,6 +60,32 @@ export interface MachineFormState {
   prodGateway: string
   prodDns: string
   lifecycle: MachineLifecycleState
+  /** Extra SSH public keys, one per line. */
+  sshKeys: string
+}
+
+/** An OpenSSH public key line: a known key type, then the base64 key. */
+const SSH_KEY_REGEX =
+  /^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+\S+/
+
+/** Splits the keys textarea into trimmed, non-empty lines. */
+export function parseSshKeys(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+}
+
+/** Reports the first line that is not an SSH public key, or ''. */
+export function validateSshKeys(text: string): string {
+  const keys = parseSshKeys(text)
+  for (const [i, k] of keys.entries()) {
+    if (k.includes('PRIVATE KEY'))
+      return `Line ${i + 1} is a private key: paste the public key (the .pub file)`
+    if (!SSH_KEY_REGEX.test(k))
+      return `Line ${i + 1} is not an SSH public key (it should start with ssh-ed25519, ssh-rsa, ecdsa-sha2-… or sk-…)`
+  }
+  return ''
 }
 
 const MAC_REGEX = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i
@@ -93,6 +121,7 @@ export function emptyMachineForm(): MachineFormState {
     prodGateway: '',
     prodDns: '',
     lifecycle: emptyMachineLifecycle(),
+    sshKeys: '',
   }
 }
 
@@ -126,6 +155,7 @@ export function machineFormFromInitial(initial?: Partial<MachineFormValues>): Ma
     data_disk,
     window_start_override,
     wipe_data_next_install,
+    ssh_authorized_keys,
     ...rest
   } = initial
   const state: MachineFormState = {
@@ -136,6 +166,7 @@ export function machineFormFromInitial(initial?: Partial<MachineFormValues>): Ma
       windowStartOverride: window_start_override ?? '',
       wipeDataNextInstall: wipe_data_next_install ?? false,
     },
+    sshKeys: (ssh_authorized_keys ?? []).join('\n'),
   }
   // A configured production network takes precedence over a raw override.
   if (install_network && install_network.address) {
@@ -205,7 +236,11 @@ export function validateMachineForm(
   if (registerUnknown && !state.profile_id)
     errors.profile_id = 'Profile is required when registering from an unknown boot'
   validateNetwork(state, errors)
-  if (!registerUnknown) Object.assign(errors, validateMachineLifecycle(state.lifecycle))
+  if (!registerUnknown) {
+    Object.assign(errors, validateMachineLifecycle(state.lifecycle))
+    const keyError = validateSshKeys(state.sshKeys)
+    if (keyError) errors.ssh_authorized_keys = keyError
+  }
   return errors
 }
 
@@ -223,6 +258,7 @@ export function buildMachineValues(state: MachineFormState): MachineFormValues {
     data_disk: state.lifecycle.dataDisk.trim(),
     window_start_override: state.lifecycle.windowStartOverride.trim(),
     wipe_data_next_install: state.lifecycle.wipeDataNextInstall,
+    ssh_authorized_keys: parseSshKeys(state.sshKeys),
   }
 }
 
@@ -238,6 +274,7 @@ export function toUpdateMachineInput(values: MachineFormValues): UpdateMachineIn
     data_disk: values.data_disk,
     window_start_override: values.window_start_override,
     wipe_data_next_install: values.wipe_data_next_install,
+    ssh_authorized_keys: { keys: values.ssh_authorized_keys },
   }
 }
 
@@ -254,5 +291,6 @@ export function toCreateMachineInput(values: MachineFormValues): CreateMachineIn
     install_network: values.install_network.address ? values.install_network : undefined,
     data_disk: values.data_disk || undefined,
     window_start_override: values.window_start_override || undefined,
+    ssh_authorized_keys: values.ssh_authorized_keys.length ? values.ssh_authorized_keys : undefined,
   }
 }

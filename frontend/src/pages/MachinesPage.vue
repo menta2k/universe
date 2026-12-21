@@ -103,6 +103,7 @@ function openEdit(machine: Machine): void {
     data_disk: machine.data_disk ?? '',
     window_start_override: machine.window_start_override ?? '',
     wipe_data_next_install: machine.wipe_data_next_install ?? false,
+    ssh_authorized_keys: machine.ssh_authorized_keys ?? [],
   }
   editingId.value = machine.id
   dialogServerErrors.value = {}

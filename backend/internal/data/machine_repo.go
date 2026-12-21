@@ -23,14 +23,15 @@ func NewMachineRepo(d *Data) *MachineRepo { return &MachineRepo{data: d} }
 const machineCols = `id, mac::text, name, firmware, coalesce(profile_id::text,''),
 	coalesce(host(reservation_ip),''), provision_state, notes, network_config,
 	install_network, data_disk, window_start_override, wipe_data_next_install,
-	created_at, updated_at`
+	ssh_authorized_keys, created_at, updated_at`
 
 func scanMachine(row pgx.Row) (*biz.Machine, error) {
 	var m biz.Machine
 	var network, installNet []byte
 	err := row.Scan(&m.ID, &m.MAC, &m.Name, &m.Firmware, &m.ProfileID,
 		&m.ReservationIP, &m.State, &m.Notes, &network, &installNet,
-		&m.DataDisk, &m.WindowStartOverride, &m.WipeDataNextInstall, &m.CreatedAt, &m.UpdatedAt)
+		&m.DataDisk, &m.WindowStartOverride, &m.WipeDataNextInstall, &m.SSHAuthorizedKeys,
+		&m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, biz.ErrEntityNotFound
 	}
@@ -115,11 +116,11 @@ func (r *MachineRepo) Create(ctx context.Context, m *biz.Machine) (*biz.Machine,
 	}
 	created, err := scanMachine(r.data.Pool.QueryRow(ctx,
 		`INSERT INTO machines (mac, name, firmware, profile_id, reservation_ip, provision_state, notes,
-		   network_config, install_network, data_disk, window_start_override)
-		 VALUES ($1::macaddr, $2, $3, NULLIF($4,'')::uuid, NULLIF($5,'')::inet, $6, $7, $8, $9, $10, $11)
+		   network_config, install_network, data_disk, window_start_override, ssh_authorized_keys)
+		 VALUES ($1::macaddr, $2, $3, NULLIF($4,'')::uuid, NULLIF($5,'')::inet, $6, $7, $8, $9, $10, $11, $12)
 		 RETURNING `+machineCols,
 		m.MAC, m.Name, string(m.Firmware), m.ProfileID, m.ReservationIP, string(m.State), m.Notes, network, installNet,
-		m.DataDisk, m.WindowStartOverride))
+		m.DataDisk, m.WindowStartOverride, orEmptySlice(m.SSHAuthorizedKeys)))
 	if err != nil {
 		return nil, wrapConstraint(err, map[string]string{
 			"machines_mac_key":            "mac already registered",
@@ -186,6 +187,9 @@ func lifecycleSetters(u biz.MachineUpdate, arg func(any) string) []string {
 	}
 	if u.WipeDataNextInstall != nil {
 		set = append(set, "wipe_data_next_install = "+arg(*u.WipeDataNextInstall))
+	}
+	if u.SSHAuthorizedKeys != nil {
+		set = append(set, "ssh_authorized_keys = "+arg(orEmptySlice(*u.SSHAuthorizedKeys)))
 	}
 	return set
 }

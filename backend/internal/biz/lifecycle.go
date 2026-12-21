@@ -326,6 +326,10 @@ func validateMachineLifecycle(fields map[string]string, dataDisk, windowStart *s
 func checkMachineUpdate(current *Machine, up *MachineUpdate) (bool, error) {
 	fields := map[string]string{}
 	validateMachineLifecycle(fields, up.DataDisk, up.WindowStartOverride)
+	if up.SSHAuthorizedKeys != nil {
+		keys := validateMachineKeys(fields, *up.SSHAuthorizedKeys)
+		up.SSHAuthorizedKeys = &keys
+	}
 	disk, diskChanged := current.DataDisk, false
 	if up.DataDisk != nil {
 		disk, diskChanged = *up.DataDisk, *up.DataDisk != current.DataDisk

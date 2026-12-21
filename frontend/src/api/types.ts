@@ -41,6 +41,8 @@ export interface Machine {
   readonly window_start_override: string
   /** One-shot: wipe the data disk on the next install. Cleared when a session consumes it. */
   readonly wipe_data_next_install: boolean
+  /** SSH public keys for this machine only, added at install time to the profile's keys. */
+  readonly ssh_authorized_keys?: readonly string[]
 }
 
 /** Friendly "production network" for the 2-NIC netboot pattern. */

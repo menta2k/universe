@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -58,9 +59,12 @@ type Machine struct {
 	DataDisk            string
 	WindowStartOverride string
 	WipeDataNextInstall bool
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-	ActiveSessionID     string
+	// SSHAuthorizedKeys are this machine's own SSH public keys, added at install
+	// time to the profile's keys (see BootInfoBySession).
+	SSHAuthorizedKeys []string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	ActiveSessionID   string
 }
 
 // InstallNetwork is the structured production-network override for a machine.
@@ -99,6 +103,9 @@ type MachineUpdate struct {
 	DataDisk            *string
 	WindowStartOverride *string
 	WipeDataNextInstall *bool
+	// SSHAuthorizedKeys replaces the machine's own SSH keys when non-nil; an
+	// empty list clears them.
+	SSHAuthorizedKeys *[]string
 }
 
 // MachineFilter narrows List queries.
@@ -172,6 +179,8 @@ type RegisterInput struct {
 	// Flatcar lifecycle (003).
 	DataDisk            string
 	WindowStartOverride string
+	// SSHAuthorizedKeys are SSH public keys for this machine only.
+	SSHAuthorizedKeys []string
 }
 
 // ValidationError carries per-field messages to the API layer.
@@ -208,6 +217,7 @@ func (in *RegisterInput) validate() error {
 		fields["firmware"] = "must be bios, uefi_x64 or unknown"
 	}
 	validateMachineLifecycle(fields, &in.DataDisk, &in.WindowStartOverride)
+	in.SSHAuthorizedKeys = validateMachineKeys(fields, in.SSHAuthorizedKeys)
 	if len(fields) > 0 {
 		return &ValidationError{Fields: fields}
 	}
@@ -238,6 +248,7 @@ func (u *MachineUsecase) Register(ctx context.Context, in RegisterInput) (*Machi
 		State: state, Notes: in.Notes, NetworkConfig: in.NetworkConfig,
 		InstallNetwork: in.InstallNetwork,
 		DataDisk:       in.DataDisk, WindowStartOverride: in.WindowStartOverride,
+		SSHAuthorizedKeys: in.SSHAuthorizedKeys,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create machine: %w", err)
@@ -458,8 +469,70 @@ func (u *MachineUsecase) BootInfoBySession(ctx context.Context, sessionID string
 	if err != nil {
 		return nil, fmt.Errorf("load profile for boot: %w", err)
 	}
-	return &BootDecision{Machine: m, Session: sess, Profile: profile}, nil
+	return &BootDecision{Machine: m, Session: sess, Profile: withMachineKeys(profile, m)}, nil
 }
+
+// withMachineKeys returns the profile an install renders from: the machine's
+// own SSH keys are added to the profile's (duplicates dropped). The stored
+// profile is not changed; a copy is returned when there is anything to add.
+func withMachineKeys(p *Profile, m *Machine) *Profile {
+	if p == nil || m == nil || len(m.SSHAuthorizedKeys) == 0 {
+		return p
+	}
+	out := *p
+	out.SSHAuthorizedKeys = mergeKeys(p.SSHAuthorizedKeys, m.SSHAuthorizedKeys)
+	return &out
+}
+
+// mergeKeys appends extra keys to base, skipping keys already present
+// (compared without surrounding whitespace). It never modifies base.
+func mergeKeys(base, extra []string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, k := range append(append([]string{}, base...), extra...) {
+		t := strings.TrimSpace(k)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, k)
+	}
+	return out
+}
+
+// maxMachineKeys bounds a machine's own SSH keys.
+const maxMachineKeys = 32
+
+// validateMachineKeys checks a machine's own SSH public keys and returns them
+// trimmed. Each entry is one public key ("type base64 [comment]"); a private
+// key or anything spanning lines is refused.
+func validateMachineKeys(fields map[string]string, keys []string) []string {
+	if len(keys) > maxMachineKeys {
+		fields["ssh_authorized_keys"] = fmt.Sprintf("at most %d keys", maxMachineKeys)
+		return keys
+	}
+	out := make([]string, 0, len(keys))
+	for i, k := range keys {
+		k = strings.TrimSpace(k)
+		f := strings.Fields(k)
+		switch {
+		case k == "":
+			fields["ssh_authorized_keys"] = fmt.Sprintf("key %d is empty", i+1)
+		case strings.ContainsFunc(k, func(r rune) bool { return r < ' ' || r == 0x7f }):
+			fields["ssh_authorized_keys"] = fmt.Sprintf("key %d spans lines or has control characters: give one key per entry", i+1)
+		case strings.Contains(k, "PRIVATE KEY"):
+			fields["ssh_authorized_keys"] = fmt.Sprintf("key %d is a private key: give the public key (the .pub file)", i+1)
+		case len(f) < 2 || !sshKeyTypeRe.MatchString(f[0]):
+			fields["ssh_authorized_keys"] = fmt.Sprintf(`key %d is not an SSH public key (it should start with "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-..." or "sk-...")`, i+1)
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// sshKeyTypeRe matches an OpenSSH public key type. authorized_keys options
+// (from=..., command=...) are not accepted: the key type must come first.
+var sshKeyTypeRe = regexp.MustCompile(`^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)$`)
 
 // ObserveFirmware persists the firmware type reported during PXE boot.
 func (u *MachineUsecase) ObserveFirmware(ctx context.Context, machineID string, fw Firmware) {

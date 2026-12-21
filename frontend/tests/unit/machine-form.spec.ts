@@ -22,9 +22,32 @@ const values: MachineFormValues = {
   data_disk: '',
   window_start_override: '',
   wipe_data_next_install: false,
+  ssh_authorized_keys: [],
 }
 
+const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFormTestKey ops@host'
+
 describe('utils/machineForm', () => {
+  it('reads, validates and sends the extra SSH keys', () => {
+    const state = machineFormFromInitial({ ...values, ssh_authorized_keys: [KEY] })
+    expect(state.sshKeys).toBe(KEY)
+    state.sshKeys = `\n  ${KEY}  \n\n`
+    expect(validateMachineForm(state, false).ssh_authorized_keys).toBeUndefined()
+    const built = buildMachineValues(state)
+    expect(built.ssh_authorized_keys).toEqual([KEY])
+    expect(toUpdateMachineInput(built).ssh_authorized_keys).toEqual({ keys: [KEY] })
+    expect(toCreateMachineInput(built).ssh_authorized_keys).toEqual([KEY])
+    // Clearing the field sends an empty list on edit, so the keys are removed.
+    state.sshKeys = ''
+    expect(toUpdateMachineInput(buildMachineValues(state)).ssh_authorized_keys).toEqual({
+      keys: [],
+    })
+    state.sshKeys = 'not a key'
+    expect(validateMachineForm(state, false).ssh_authorized_keys).toContain('Line 1')
+    state.sshKeys = '-----BEGIN OPENSSH PRIVATE KEY-----'
+    expect(validateMachineForm(state, false).ssh_authorized_keys).toContain('private key')
+  })
+
   it('omits empty optional fields, lifecycle included, when creating', () => {
     expect(toCreateMachineInput(values)).toEqual({
       mac: 'aa:bb:cc:dd:ee:ff',

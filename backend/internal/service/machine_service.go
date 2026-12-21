@@ -47,7 +47,16 @@ func toMachineReply(m *biz.Machine) *v1.Machine {
 		ActiveSessionId: m.ActiveSessionID,
 		DataDisk:        m.DataDisk, WindowStartOverride: m.WindowStartOverride,
 		WipeDataNextInstall: m.WipeDataNextInstall,
+		SshAuthorizedKeys:   orEmptyKeys(m.SSHAuthorizedKeys),
 	}
+}
+
+// orEmptyKeys keeps the JSON field an array ([]), never null.
+func orEmptyKeys(k []string) []string {
+	if k == nil {
+		return []string{}
+	}
+	return k
 }
 
 // installNetworkFromProto maps the proto message to the biz value (zero when nil).
@@ -142,6 +151,7 @@ func (s *MachineService) CreateMachine(ctx context.Context, req *v1.CreateMachin
 		ProfileID: req.GetProfileId(), ReservationIP: req.GetReservationIp(), Notes: req.GetNotes(),
 		NetworkConfig: network, InstallNetwork: installNetworkFromProto(req.GetInstallNetwork()),
 		DataDisk: req.GetDataDisk(), WindowStartOverride: req.GetWindowStartOverride(),
+		SSHAuthorizedKeys: req.GetSshAuthorizedKeys(),
 	})
 	if err != nil {
 		return nil, mapErr(err)
@@ -176,6 +186,10 @@ func (s *MachineService) UpdateMachine(ctx context.Context, req *v1.UpdateMachin
 	}
 	up.DataDisk, up.WindowStartOverride, up.WipeDataNextInstall =
 		req.DataDisk, req.WindowStartOverride, req.WipeDataNextInstall
+	if req.SshAuthorizedKeys != nil {
+		keys := append([]string{}, req.GetSshAuthorizedKeys().GetKeys()...)
+		up.SSHAuthorizedKeys = &keys
+	}
 	m, err := s.machines.Update(ctx, req.GetId(), up)
 	if err != nil {
 		return nil, mapErr(err)

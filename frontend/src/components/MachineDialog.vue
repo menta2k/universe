@@ -235,6 +235,18 @@ defineExpose({ form, submit, localErrors, confirmWipeOpen, confirmWipe })
               rows="2"
               variant="outlined"
             />
+            <v-textarea
+              v-model="form.sshKeys"
+              class="mb-2 font-monospace"
+              data-testid="field-ssh-keys"
+              :error-messages="fieldErrors('ssh_authorized_keys')"
+              hint="One public key per line. Added at install time to the profile's keys; takes effect on the next install."
+              label="Additional SSH keys (optional)"
+              persistent-hint
+              placeholder="ssh-ed25519 AAAA… user@host"
+              rows="2"
+              variant="outlined"
+            />
 
             <MachineLifecycleFields
               v-if="showLifecycle"

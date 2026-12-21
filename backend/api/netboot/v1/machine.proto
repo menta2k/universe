@@ -75,6 +75,15 @@ message Machine {
   string data_disk = 14;
   string window_start_override = 15;
   bool wipe_data_next_install = 16;
+  // SSH public keys for this machine only, added at install time to the
+  // profile's keys (one key per entry).
+  repeated string ssh_authorized_keys = 17;
+}
+
+// SSHKeyList wraps a key list so an update can tell "leave unchanged" (unset)
+// from "clear" (set, empty).
+message SSHKeyList {
+  repeated string keys = 1;
 }
 
 // InstallNetwork is the friendly "production network" for the 2-NIC netboot
@@ -115,6 +124,8 @@ message CreateMachineRequest {
   // override, and the one-shot wipe-on-next-install flag.
   string data_disk = 9;
   string window_start_override = 10;
+  // SSH public keys for this machine only, added to the profile's keys.
+  repeated string ssh_authorized_keys = 11;
 }
 
 message UpdateMachineRequest {
@@ -131,6 +142,8 @@ message UpdateMachineRequest {
   optional string data_disk = 8;
   optional string window_start_override = 9;
   optional bool wipe_data_next_install = 10;
+  // Set to replace the machine's own SSH keys; an empty list clears them.
+  SSHKeyList ssh_authorized_keys = 11;
 }
 
 message UnknownBoot {

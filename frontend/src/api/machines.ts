@@ -31,6 +31,8 @@ export interface CreateMachineInput {
   readonly data_disk?: string
   /** Maintenance-window start override, e.g. "Sun 04:00" (003). */
   readonly window_start_override?: string
+  /** SSH public keys for this machine only, added to the profile's keys. */
+  readonly ssh_authorized_keys?: readonly string[]
 }
 
 export interface UpdateMachineInput {
@@ -48,6 +50,8 @@ export interface UpdateMachineInput {
   readonly window_start_override?: string
   /** One-shot data-disk wipe on the next install; arming requires a data_disk. */
   readonly wipe_data_next_install?: boolean
+  /** Replaces the machine's own SSH keys; an empty list clears them. Omitted = unchanged. */
+  readonly ssh_authorized_keys?: { readonly keys: readonly string[] }
 }
 
 export interface UnknownBoot {
