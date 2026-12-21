@@ -4,6 +4,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
+import { ApiError } from '../../src/api/http'
 import ScriptAssignments from '../../src/components/ScriptAssignments.vue'
 import type { Assignment } from '../../src/api/types'
 
@@ -15,6 +16,9 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('../../src/api/scripts', () => api)
+
+const machinesApi = vi.hoisted(() => ({ listMachines: vi.fn() }))
+vi.mock('../../src/api/machines', () => machinesApi)
 
 class ResizeObserverStub {
   observe(): void {}
@@ -54,6 +58,10 @@ describe('ScriptAssignments', () => {
     vi.clearAllMocks()
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     api.listAssignments.mockResolvedValue([existing])
+    machinesApi.listMachines.mockResolvedValue({
+      machines: [{ id: 'm1', mac: '52:54:00:00:00:01', name: 'web-01' }],
+      meta: { total: 1, page: 1, page_size: 200 },
+    })
     api.listGroups.mockResolvedValue([
       { id: 'g1', name: 'webservers', members: [], created_at: '', updated_at: '' },
     ])
@@ -63,7 +71,7 @@ describe('ScriptAssignments', () => {
     const wrapper = mountAssignments()
     await flushPromises()
     expect(api.listAssignments).toHaveBeenCalledWith('s1')
-    expect(wrapper.text()).toContain('host:m1')
+    expect(wrapper.text()).toContain('host: web-01 (52:54:00:00:00:01)')
   })
 
   it('requires a target and a version before assigning', async () => {
@@ -133,5 +141,28 @@ describe('ScriptAssignments', () => {
       target_id: 'g1',
       version_mode: 'current',
     })
+  })
+
+  it('picks the host from the machine list', async () => {
+    const wrapper = mountAssignments()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as AssignVm & {
+      machineItems: { title: string; value: string }[]
+    }
+    expect(vm.machineItems).toEqual([{ title: 'web-01 (52:54:00:00:00:01)', value: 'm1' }])
+  })
+
+  it('shows why the server refused the target', async () => {
+    api.createAssignment.mockRejectedValue(
+      new ApiError('validation failed', 422, { target_id: 'no such machine' }, 'VALIDATION_FAILED'),
+    )
+    const wrapper = mountAssignments()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as AssignVm
+    vm.targetId = 'm1'
+    vm.pinnedVersion = 1
+    await vm.assign()
+    await flushPromises()
+    expect(wrapper.text()).toContain('validation failed: no such machine')
   })
 })

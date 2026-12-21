@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-kratos/kratos/v2/errors"
@@ -88,6 +89,17 @@ func ResponseEncoder(w http.ResponseWriter, _ *http.Request, v any) error {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(envelope{Success: true, Data: raw})
+}
+
+// LoggingErrorEncoder is ErrorEncoder that also logs unexpected failures: the
+// client only sees "internal error", so the log must keep the cause.
+func LoggingErrorEncoder(log *slog.Logger) func(http.ResponseWriter, *http.Request, error) {
+	return func(w http.ResponseWriter, r *http.Request, err error) {
+		if se := errors.FromError(err); se.Code >= 500 {
+			log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		}
+		ErrorEncoder(w, r, err)
+	}
 }
 
 // ErrorEncoder writes errors in the standard envelope, hiding internals for

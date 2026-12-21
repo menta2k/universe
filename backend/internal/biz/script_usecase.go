@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"time"
 )
 
@@ -184,6 +185,9 @@ func (u *ScriptUsecase) Assign(ctx context.Context, scriptID string, in Assignme
 	if _, err := u.scripts.GetScript(ctx, scriptID); err != nil {
 		return nil, err
 	}
+	if err := u.checkTarget(ctx, a); err != nil {
+		return nil, err
+	}
 	if a.VersionMode == VersionPinned {
 		v, err := u.scripts.GetVersion(ctx, scriptID, a.PinnedVersion)
 		if errors.Is(err, ErrEntityNotFound) {
@@ -197,6 +201,31 @@ func (u *ScriptUsecase) Assign(ctx context.Context, scriptID string, in Assignme
 		}
 	}
 	return u.assignments.CreateAssignment(ctx, a)
+}
+
+// targetIDRe matches the id of a machine or a host group.
+var targetIDRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// checkTarget requires the assignment's machine or group to exist, so that a
+// name or MAC typed instead of an id is a field error, not a database error.
+func (u *ScriptUsecase) checkTarget(ctx context.Context, a *Assignment) error {
+	what := "machine"
+	if a.TargetKind == TargetGroup {
+		what = "host group"
+	}
+	if !targetIDRe.MatchString(a.TargetID) {
+		return &ValidationError{Fields: map[string]string{"target_id": "must be the id of a " + what}}
+	}
+	var err error
+	if a.TargetKind == TargetGroup {
+		_, err = u.groups.GetGroup(ctx, a.TargetID)
+	} else {
+		_, err = u.machines.GetByID(ctx, a.TargetID)
+	}
+	if errors.Is(err, ErrEntityNotFound) {
+		return &ValidationError{Fields: map[string]string{"target_id": "no such " + what}}
+	}
+	return err
 }
 
 // ListAssignments / RevokeAssignment manage a script's assignments.

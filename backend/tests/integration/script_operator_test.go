@@ -52,6 +52,26 @@ func TestScriptOperatorFlow(t *testing.T) {
 		t.Errorf("re-publish v1 = %v, want ErrNotPublishable", err)
 	}
 
+	// The target must be the id of an existing machine or group: a name or a
+	// MAC typed into the form is a field error, not an internal error.
+	group, err := st.uc.CreateGroup(ctx, "op-group", nil)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	for name, in := range map[string]biz.AssignmentInput{
+		"host name":     {TargetKind: biz.TargetHost, TargetID: "op-host"},
+		"mac":           {TargetKind: biz.TargetHost, TargetID: "52:54:00:de:00:03"},
+		"unknown host":  {TargetKind: biz.TargetHost, TargetID: "00000000-0000-4000-8000-000000000000"},
+		"group as host": {TargetKind: biz.TargetHost, TargetID: group.ID},
+		"host as group": {TargetKind: biz.TargetGroup, TargetID: host},
+		"group name":    {TargetKind: biz.TargetGroup, TargetID: "op-group"},
+	} {
+		in.VersionMode, in.PinnedVersion = biz.VersionPinned, 1
+		if _, err := st.uc.Assign(ctx, s.ID, in, ""); !isValidation(err, "target_id") {
+			t.Errorf("%s: want a target_id field error, got %v", name, err)
+		}
+	}
+
 	// Assign pinned to a draft version → rejected; to a published one → ok.
 	if _, err := st.uc.Assign(ctx, s.ID, biz.AssignmentInput{
 		TargetKind: biz.TargetHost, TargetID: host, VersionMode: biz.VersionPinned, PinnedVersion: 2}, ""); !isValidation(err, "pinned_version") {

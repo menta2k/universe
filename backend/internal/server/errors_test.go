@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	stdErrors "errors"
+	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -31,6 +35,25 @@ func TestErrorHelpersCarryReasonAndStatus(t *testing.T) {
 				t.Errorf("reason = %q, want %q", tc.err.Reason, tc.reason)
 			}
 		})
+	}
+}
+
+func TestLoggingErrorEncoder(t *testing.T) {
+	var logs bytes.Buffer
+	enc := LoggingErrorEncoder(slog.New(slog.NewTextHandler(&logs, nil)))
+	req := httptest.NewRequest("POST", "/api/v1/scripts/s1/assignments", nil)
+	rec := httptest.NewRecorder()
+	enc(rec, req, fmt.Errorf("create assignment: %w", stdErrors.New("invalid input syntax for type uuid")))
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), `"internal error"`) {
+		t.Errorf("reply = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), "invalid input syntax for type uuid") || !strings.Contains(logs.String(), "/assignments") {
+		t.Errorf("cause not logged: %q", logs.String())
+	}
+	logs.Reset()
+	enc(httptest.NewRecorder(), req, ErrValidation("bad", nil))
+	if logs.Len() != 0 {
+		t.Errorf("a client error was logged: %q", logs.String())
 	}
 }
 

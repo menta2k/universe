@@ -38,7 +38,7 @@ func NewHTTPServer(
 			AuditMiddleware(events),
 		),
 		khttp.ResponseEncoder(ResponseEncoder),
-		khttp.ErrorEncoder(ErrorEncoder),
+		khttp.ErrorEncoder(LoggingErrorEncoder(log)),
 	)
 	srv.HandlePrefix("/metrics", promhttp.HandlerFor(metrics.Registry, promhttp.HandlerOpts{}))
 	srv.HandleFunc("/healthz", healthz)

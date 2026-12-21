@@ -7,6 +7,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '../api/http'
+import { listMachines } from '../api/machines'
 import {
   createAssignment,
   listAssignments,
@@ -14,7 +15,13 @@ import {
   revokeAssignment,
   type CreateAssignmentInput,
 } from '../api/scripts'
-import type { Assignment, AssignmentTargetKind, AssignmentVersionMode, HostGroup } from '../api/types'
+import type {
+  Assignment,
+  AssignmentTargetKind,
+  AssignmentVersionMode,
+  HostGroup,
+  Machine,
+} from '../api/types'
 
 const props = defineProps<{
   scriptId: string
@@ -28,6 +35,7 @@ const versionMode = ref<AssignmentVersionMode>('pinned')
 const pinnedVersion = ref<number | null>(null)
 const assignments = ref<readonly Assignment[]>([])
 const groups = ref<readonly HostGroup[]>([])
+const machines = ref<readonly Machine[]>([])
 const busy = ref(false)
 const error = ref('')
 
@@ -42,6 +50,27 @@ async function refresh(): Promise<void> {
 
 async function loadGroups(): Promise<void> {
   groups.value = await listGroups()
+}
+
+/** The server caps list pages at 200 rows. */
+const MACHINE_PAGE = 200
+
+/** Every machine, so the host is picked by name instead of typed as an id. */
+async function loadMachines(): Promise<void> {
+  const all: Machine[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await listMachines({ page, page_size: MACHINE_PAGE })
+    all.push(...result.machines)
+    if (result.machines.length < MACHINE_PAGE || all.length >= result.meta.total) break
+  }
+  machines.value = all
+}
+
+/** The server's reason for a refused field, else its message. */
+function errorText(err: unknown): string {
+  if (!(err instanceof ApiError)) return 'Unexpected error'
+  const field = err.details?.target_id ?? err.details?.pinned_version ?? err.details?.version_mode
+  return field ? `${err.message}: ${field}` : err.message
 }
 
 async function assign(): Promise<void> {
@@ -62,7 +91,7 @@ async function assign(): Promise<void> {
     pinnedVersion.value = null
     await refresh()
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : 'Unexpected error'
+    error.value = errorText(err)
   } finally {
     busy.value = false
   }
@@ -81,16 +110,29 @@ async function revoke(id: string): Promise<void> {
 }
 
 const groupItems = computed(() => groups.value.map((g) => ({ title: g.name, value: g.id })))
+const machineItems = computed(() =>
+  machines.value.map((m) => ({ title: m.name ? `${m.name} (${m.mac})` : m.mac, value: m.id })),
+)
+
+/** "host: web-01 (52:54:…)" instead of the bare id; the id if it is unknown. */
+function targetLabel(a: Assignment): string {
+  const items = a.target_kind === 'group' ? groupItems.value : machineItems.value
+  const name = items.find((i) => i.value === a.target_id)?.title ?? a.target_id
+  return `${a.target_kind}: ${name}`
+}
 
 onMounted(async () => {
-  await refresh()
-  await loadGroups()
+  // One failed list must not leave the others empty.
+  const results = await Promise.allSettled([refresh(), loadGroups(), loadMachines()])
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) error.value = errorText(failed.reason)
 })
 defineExpose({
   assign,
   revoke,
   refresh,
   canAssign,
+  machineItems,
   assignments,
   targetKind,
   targetId,
@@ -111,13 +153,17 @@ defineExpose({
         density="comfortable"
         hide-details
         style="max-width: 120px"
+        @update:model-value="targetId = ''"
       />
-      <v-text-field
+      <v-autocomplete
         v-if="targetKind === 'host'"
         v-model="targetId"
-        label="Host (machine id)"
+        :items="machineItems"
+        label="Host"
         density="comfortable"
         hide-details
+        no-data-text="No machines"
+        style="min-width: 260px"
       />
       <v-select
         v-else
@@ -160,7 +206,7 @@ defineExpose({
       </thead>
       <tbody>
         <tr v-for="a in assignments" :key="a.id">
-          <td>{{ a.target_kind }}:{{ a.target_id }}</td>
+          <td>{{ targetLabel(a) }}</td>
           <td>{{ a.version_mode }}</td>
           <td>{{ a.pinned_version ?? 'current' }}</td>
           <td>{{ a.revoked_at ? 'revoked' : 'active' }}</td>
